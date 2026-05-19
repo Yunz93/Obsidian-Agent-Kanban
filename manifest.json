@@ -1,0 +1,10 @@
+{
+  "id": "agent-kanban",
+  "name": "Agent Kanban",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "面向 Codex 的本地 agent 任务编排看板。",
+  "author": "Yunz",
+  "authorUrl": "",
+  "isDesktopOnly": true
+}

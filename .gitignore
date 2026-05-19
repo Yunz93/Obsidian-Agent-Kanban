@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+npm-debug.log*
+.agent-kanban/
+.trash/
+
+# 测试构建产物
+dist-test/
+
+# 自动生成的 codex schema / 代码
+.omx/generated/

@@ -1,0 +1,26 @@
+{
+  "name": "obsidian-agent-kanban",
+  "version": "0.1.0",
+  "description": "Obsidian 插件：面向 Codex 的 agent 任务编排看板。",
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "test": "tsc -p tsconfig.test.json && node scripts/run-tests.mjs"
+  },
+  "keywords": [
+    "obsidian",
+    "kanban",
+    "codex",
+    "agent"
+  ],
+  "author": "Yunz",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.11.30",
+    "builtin-modules": "^3.3.0",
+    "esbuild": "^0.25.0",
+    "obsidian": "^1.5.12",
+    "typescript": "^5.4.5"
+  }
+}
