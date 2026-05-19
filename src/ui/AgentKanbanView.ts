@@ -2,7 +2,7 @@ import { ItemView, Menu, Modal, Notice, TFile, ViewStateResult, WorkspaceLeaf } 
 import AgentKanbanPlugin from "../main";
 import { recoverStaleRunStatuses } from "../board/recoverStaleRuns";
 import { columnTitleForRunStatus } from "../board/runWorkflow";
-import { getTaskActions, shouldShowExpandPanel, TaskActionId } from "../board/taskActions";
+import { getTaskActions, TaskActionId } from "../board/taskActions";
 import { BoardState, AgentTask, RunStatus } from "../board/types";
 import {
   createDefaultBoardState,
@@ -16,16 +16,16 @@ import { expandWorkspacePath } from "../board/workspacePath";
 import { parseOrCreateBoard } from "../markdown/parseBoard";
 import { serializeBoard } from "../markdown/serializeBoard";
 import { renderTaskPrompt } from "../templates/renderTemplate";
-import { getAgentProviderLabel } from "../settings/settings";
+import { getAgentProviderLabel, rememberWorkspaceHistory } from "../settings/settings";
 import { commitAllChanges, getGitDiff, hasUncommittedChanges, isGitRepository } from "../workspace/gitWorkspace";
 import { openPathsInVsCode } from "../workspace/openVsCode";
 import { TaskEditModal } from "./TaskEditModal";
 import { RunConfirmModal } from "./RunConfirmModal";
 import { CommitModal } from "./CommitModal";
 import { ReviewModal } from "./ReviewModal";
-import { renderRunHistoryList } from "./runHistoryPanel";
-import { openRunLogDirectory } from "../runs/openRunLogDirectory";
-import { formatIssueKey, getRunStatusLabel, getRunStatusLozengeClass } from "./formatIssueKey";
+import { getRunStatusLabel, getRunStatusLozengeClass } from "./formatIssueKey";
+import { TaskDetailDialogModal } from "./TaskDetailDialogModal";
+import { TaskRunHistoryDialogModal } from "./TaskRunHistoryDialogModal";
 
 export const VIEW_TYPE_AGENT_KANBAN = "agent-kanban-view";
 
@@ -33,11 +33,6 @@ export class AgentKanbanView extends ItemView {
   private file?: TFile;
   private state?: BoardState;
   private lastFileHash?: string;
-  private detailExpandedTaskIds = new Set<string>();
-  private historyExpandedTaskIds = new Set<string>();
-  private outputElements = new Map<string, HTMLElement>();
-  private streamUnsubscribers: Array<() => void> = [];
-
   constructor(
     leaf: WorkspaceLeaf,
     private plugin: AgentKanbanPlugin,
@@ -50,7 +45,7 @@ export class AgentKanbanView extends ItemView {
   }
 
   getDisplayText(): string {
-    return "Agent Kanban";
+    return this.file?.basename ?? "Agent Kanban";
   }
 
   async setFile(file: TFile): Promise<void> {
@@ -82,10 +77,6 @@ export class AgentKanbanView extends ItemView {
     this.containerEl.addClass("agent-kanban-view");
     this.registerBoardFileWatcher();
     this.render();
-  }
-
-  async onClose(): Promise<void> {
-    this.clearStreamSubscriptions();
   }
 
   private registerBoardFileWatcher(): void {
@@ -127,7 +118,10 @@ export class AgentKanbanView extends ItemView {
     const content = await this.app.vault.read(this.file);
     this.state = parseOrCreateBoard(content, this.file.path);
 
-    const { state: recovered, changed } = recoverStaleRunStatuses(this.state);
+    const activeTaskIds = this.collectActiveTaskIds();
+    const { state: recovered, changed } = recoverStaleRunStatuses(this.state, {
+      skipTaskIds: activeTaskIds,
+    });
     if (changed) {
       this.state = recovered;
       const saved = await this.saveBoard();
@@ -160,9 +154,6 @@ export class AgentKanbanView extends ItemView {
   }
 
   private render(): void {
-    this.clearStreamSubscriptions();
-    this.outputElements.clear();
-
     const root = this.containerEl.children[1] as HTMLElement;
     root.empty();
     root.addClass("agent-kanban-view");
@@ -192,10 +183,13 @@ export class AgentKanbanView extends ItemView {
 
     const boardScroll = root.createDiv({ cls: "agent-kanban-board-scroll" });
     const board = boardScroll.createDiv({ cls: "agent-kanban-board" });
-    const boardTitle = this.state.board.title;
-
     for (const column of this.state.board.columns) {
-      const columnEl = board.createDiv({ cls: "agent-kanban-column" });
+      const columnEl = board.createDiv({
+        cls:
+          column.title === "已归档"
+            ? "agent-kanban-column agent-kanban-column--archived"
+            : "agent-kanban-column",
+      });
       const header = columnEl.createDiv({ cls: "agent-kanban-column-header" });
       header.createDiv({ cls: "agent-kanban-column-title", text: column.title });
       header.createSpan({
@@ -213,7 +207,7 @@ export class AgentKanbanView extends ItemView {
       for (const taskId of column.taskIds) {
         const task = this.state.tasks[taskId];
         if (task) {
-          this.renderTaskCard(body, task, boardTitle, column.title);
+          this.renderTaskCard(body, task, column.title);
         }
       }
     }
@@ -247,12 +241,7 @@ export class AgentKanbanView extends ItemView {
     });
   }
 
-  private renderTaskCard(
-    parent: HTMLElement,
-    task: AgentTask,
-    boardTitle: string,
-    columnTitle: string,
-  ): void {
+  private renderTaskCard(parent: HTMLElement, task: AgentTask, columnTitle: string): void {
     const card = parent.createDiv({ cls: "agent-kanban-card" });
     card.dataset.taskId = task.id;
 
@@ -273,7 +262,7 @@ export class AgentKanbanView extends ItemView {
     }
 
     const top = card.createDiv({ cls: "agent-kanban-card-top" });
-    top.createSpan({ cls: "agent-kanban-issue-key", text: formatIssueKey(boardTitle, task.id) });
+    top.createSpan({ cls: "agent-kanban-card-title", text: task.title });
 
     const lozengeClass =
       columnTitle === "待 review" && task.reviewStatus === "pending"
@@ -285,8 +274,6 @@ export class AgentKanbanView extends ItemView {
         : getRunStatusLabel(task.runStatus);
     top.createSpan({ cls: `agent-kanban-lozenge ${lozengeClass}`, text: lozengeLabel });
 
-    card.createDiv({ cls: "agent-kanban-card-title", text: task.title });
-
     if (task.description) {
       card.createDiv({ cls: "agent-kanban-card-description", text: task.description });
     }
@@ -295,23 +282,14 @@ export class AgentKanbanView extends ItemView {
     if (task.agent) {
       metaParts.push(task.agent);
     }
-    if (task.templateId) {
-      metaParts.push(task.templateId);
-    }
     if (metaParts.length > 0) {
       const meta = card.createDiv({ cls: "agent-kanban-card-meta" });
       meta.createSpan({ cls: "agent-kanban-meta-tag", text: metaParts.join(" · ") });
     }
 
-    if (columnTitle === "待 review" && task.lastRunSummary) {
-      card.createDiv({ cls: "agent-kanban-card-description", text: task.lastRunSummary });
-    }
-
-    const detailExpanded = this.detailExpandedTaskIds.has(task.id);
-    const historyExpanded = this.historyExpandedTaskIds.has(task.id);
     const actions = card.createDiv({ cls: "agent-kanban-card-actions" });
 
-    for (const action of getTaskActions(columnTitle, task, { detailExpanded, historyExpanded })) {
+    for (const action of getTaskActions(columnTitle, task)) {
       const button = actions.createEl("button", {
         text: action.label,
         cls: action.primary ? "mod-cta" : undefined,
@@ -326,61 +304,6 @@ export class AgentKanbanView extends ItemView {
       });
     }
 
-    if (shouldShowExpandPanel(columnTitle, task, detailExpanded)) {
-      this.renderDetailPanel(card, task);
-    }
-
-    if (columnTitle === "已完成" && historyExpanded) {
-      this.renderHistoryPanel(card, task);
-    }
-  }
-
-  private renderDetailPanel(card: HTMLElement, task: AgentTask): void {
-    const panel = card.createDiv({ cls: "agent-kanban-card-expand" });
-    const session = this.plugin.runSessionTracker.get(task.id);
-    const outputEl = panel.createDiv({ cls: "agent-kanban-run-output" });
-
-    const initialOutput = session?.output ?? "";
-    if (initialOutput) {
-      outputEl.textContent = initialOutput;
-    } else if (task.lastRunLogPath) {
-      void this.loadSummaryInto(outputEl, `${task.lastRunLogPath}/summary.md`);
-    } else if (task.lastRunSummary) {
-      outputEl.textContent = task.lastRunSummary;
-    } else {
-      outputEl.textContent = "等待 Codex 输出…";
-    }
-
-    if (task.lastError) {
-      panel.createDiv({ cls: "agent-kanban-run-error", text: task.lastError });
-    }
-
-    if (session || task.runStatus === "running" || task.runStatus === "queued") {
-      this.outputElements.set(task.id, outputEl);
-      this.bindRunStream(task.id, outputEl);
-    }
-
-    if (task.lastRunLogPath) {
-      panel
-        .createEl("button", { text: "打开日志目录", cls: "agent-kanban-expand-link" })
-        .onClickEvent(() => {
-          void openRunLogDirectory(this.app, task.lastRunLogPath ?? "");
-        });
-    }
-  }
-
-  private renderHistoryPanel(card: HTMLElement, task: AgentTask): void {
-    const panel = card.createDiv({ cls: "agent-kanban-card-expand agent-kanban-card-expand--history" });
-    panel.createDiv({ cls: "agent-kanban-run-history-loading", text: "加载中…" });
-
-    void this.plugin.runLogWriter.loadTaskRunIndex(task.id).then((entries) => {
-      renderRunHistoryList(
-        this.app,
-        panel,
-        entries,
-        "暂无运行记录。执行任务后会在这里保留每次 run 的日志。",
-      );
-    });
   }
 
   private async handleTaskAction(actionId: TaskActionId, task: AgentTask, columnTitle: string): Promise<void> {
@@ -396,10 +319,10 @@ export class AgentKanbanView extends ItemView {
         this.confirmDeleteTask(task);
         return;
       case "toggleDetail":
-        this.toggleDetailExpanded(task.id);
+        this.openTaskDetailDialog(task);
         return;
       case "toggleHistory":
-        this.toggleHistoryExpanded(task.id);
+        this.openTaskRunHistoryDialog(task);
         return;
       case "viewDiff":
         await this.viewTaskDiff(task);
@@ -410,27 +333,20 @@ export class AgentKanbanView extends ItemView {
       case "review":
         this.openReviewModal(task);
         return;
+      case "archive":
+        await this.archiveTask(task);
+        return;
       default:
         return;
     }
   }
 
-  private toggleDetailExpanded(taskId: string): void {
-    if (this.detailExpandedTaskIds.has(taskId)) {
-      this.detailExpandedTaskIds.delete(taskId);
-    } else {
-      this.detailExpandedTaskIds.add(taskId);
-    }
-    this.render();
+  private openTaskDetailDialog(task: AgentTask): void {
+    new TaskDetailDialogModal(this.app, task, this.plugin.runSessionTracker).open();
   }
 
-  private toggleHistoryExpanded(taskId: string): void {
-    if (this.historyExpandedTaskIds.has(taskId)) {
-      this.historyExpandedTaskIds.delete(taskId);
-    } else {
-      this.historyExpandedTaskIds.add(taskId);
-    }
-    this.render();
+  private openTaskRunHistoryDialog(task: AgentTask): void {
+    new TaskRunHistoryDialogModal(this.app, task, this.plugin.runLogWriter).open();
   }
 
   private confirmDeleteTask(task: AgentTask): void {
@@ -454,8 +370,6 @@ export class AgentKanbanView extends ItemView {
       return;
     }
 
-    this.detailExpandedTaskIds.delete(taskId);
-    this.historyExpandedTaskIds.delete(taskId);
     this.plugin.runSessionTracker.clear(taskId);
     this.state = deleteTask(this.state, taskId);
     await this.saveBoard();
@@ -474,11 +388,17 @@ export class AgentKanbanView extends ItemView {
           return;
         }
 
+        if (nextTask.workspace) {
+          this.plugin.settings = rememberWorkspaceHistory(this.plugin.settings, nextTask.workspace);
+          await this.plugin.saveSettings();
+        }
+
         this.state = upsertTask(this.state, nextTask);
         await this.saveBoard();
         this.render();
       },
       task,
+      this.plugin.settings.workspaceHistory,
     ).open();
   }
 
@@ -497,6 +417,11 @@ export class AgentKanbanView extends ItemView {
     this.render();
   }
 
+  private async archiveTask(task: AgentTask): Promise<void> {
+    await this.moveTask(task.id, "已归档");
+    new Notice("任务已归档。");
+  }
+
   private async confirmAndRun(task: AgentTask): Promise<void> {
     if (!task.workspace) {
       new Notice("请先为任务设置工作目录。");
@@ -507,7 +432,10 @@ export class AgentKanbanView extends ItemView {
     const conflict = this.plugin.lockManager.find("workspace", workspaceKey);
     const conflictMessage = conflict ? `同工作区已有任务运行：${conflict.taskId}` : undefined;
 
-    new RunConfirmModal(this.app, task, workspaceKey, conflictMessage, () => {
+    const agentProvider = task.agent ?? this.plugin.settings.agentProvider;
+    const agentProviderLabel = getAgentProviderLabel(this.plugin.settings, agentProvider);
+
+    new RunConfirmModal(this.app, task, conflictMessage, agentProviderLabel, () => {
       void this.runTask(task, workspaceKey);
     }).open();
   }
@@ -521,8 +449,8 @@ export class AgentKanbanView extends ItemView {
     const prompt = renderTaskPrompt(task);
 
     this.plugin.runSessionTracker.begin(task.id, runId);
-    this.detailExpandedTaskIds.add(task.id);
     this.render();
+    new TaskDetailDialogModal(this.app, task, this.plugin.runSessionTracker).open();
 
     const scheduleResult = this.plugin.scheduler.schedule({
       task,
@@ -535,9 +463,12 @@ export class AgentKanbanView extends ItemView {
         let finalOutput = "";
         let finalStatus: RunStatus = "failed";
         let finalError: string | undefined;
+        const agentProvider = task.agent ?? this.plugin.settings.agentProvider;
+        const agentProviderLabel = getAgentProviderLabel(this.plugin.settings, agentProvider);
 
         try {
-          const result = await this.plugin.codexAdapter.startRun({
+          const adapter = this.plugin.getAgentAdapter(agentProvider);
+          const result = await adapter.startRun({
             task,
             runId,
             prompt,
@@ -568,7 +499,6 @@ export class AgentKanbanView extends ItemView {
 
           if (result.run.status === "failed" && result.run.error) {
             new Notice(result.run.error);
-            this.detailExpandedTaskIds.add(task.id);
           }
 
           if (result.run.status === "succeeded" && this.plugin.settings.autoMoveToReview) {
@@ -586,8 +516,7 @@ export class AgentKanbanView extends ItemView {
             lastRunId: runId,
             lastError: message,
           });
-          this.detailExpandedTaskIds.add(task.id);
-          new Notice(`Codex 启动失败：${message}`);
+          new Notice(`${agentProviderLabel} 启动失败：${message}`);
         } finally {
           this.plugin.runSessionTracker.finish(task.id, {
             status: finalStatus,
@@ -648,7 +577,7 @@ export class AgentKanbanView extends ItemView {
       await openPathsInVsCode([workspace, absDiff]);
 
       if (!diff.trim()) {
-        new Notice("工作区没有未提交修改，已在 VS Code 打开工作目录。");
+        new Notice("工作区没有未提交修改，已在外部编辑器打开工作目录。");
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -702,10 +631,6 @@ export class AgentKanbanView extends ItemView {
   }
 
   private async handleRunStatusChange(taskId: string, status: RunStatus, runId: string): Promise<void> {
-    if (status === "running" || status === "queued") {
-      this.detailExpandedTaskIds.add(taskId);
-    }
-
     await this.updateTask(taskId, {
       runStatus: status,
       lastRunId: runId,
@@ -736,39 +661,15 @@ export class AgentKanbanView extends ItemView {
     this.render();
   }
 
-  private bindRunStream(taskId: string, outputEl: HTMLElement): void {
-    const unsubscribe = this.plugin.runSessionTracker.subscribe(taskId, () => {
-      const session = this.plugin.runSessionTracker.get(taskId);
-      if (!session || !outputEl.isConnected) {
-        return;
-      }
-
-      outputEl.textContent = session.output || "等待 Codex 输出…";
-      outputEl.scrollTop = outputEl.scrollHeight;
-    });
-
-    this.streamUnsubscribers.push(unsubscribe);
-  }
-
-  private clearStreamSubscriptions(): void {
-    for (const unsubscribe of this.streamUnsubscribers) {
-      unsubscribe();
+  private collectActiveTaskIds(): string[] {
+    const taskIds = new Set<string>();
+    for (const taskId of this.plugin.runSessionTracker.getActiveTaskIds()) {
+      taskIds.add(taskId);
     }
-    this.streamUnsubscribers = [];
-  }
-
-  private async loadSummaryInto(target: HTMLElement, summaryPath: string): Promise<void> {
-    try {
-      const exists = await this.app.vault.adapter.exists(summaryPath);
-      if (!exists) {
-        return;
-      }
-
-      target.textContent = await this.app.vault.adapter.read(summaryPath);
-      target.scrollTop = target.scrollHeight;
-    } catch {
-      // 忽略读取失败，保留占位文案
+    for (const taskId of this.plugin.lockManager.getActiveTaskIds()) {
+      taskIds.add(taskId);
     }
+    return [...taskIds];
   }
 
   private getVaultAbsolutePath(vaultPath: string): string {

@@ -7,10 +7,10 @@ import { serializeBoard } from "./serializeBoard";
 describe("board markdown round-trip", () => {
   it("parses empty markdown into default columns", () => {
     const state = parseOrCreateBoard("", "board.md");
-    assert.equal(state.board.columns.length, 4);
+    assert.equal(state.board.columns.length, 5);
     assert.deepEqual(
       state.board.columns.map((column) => column.title),
-      ["待办", "开发中", "待 review", "已完成"],
+      ["待办", "开发中", "待 review", "已完成", "已归档"],
     );
   });
 
@@ -23,6 +23,7 @@ describe("board markdown round-trip", () => {
     const task = createTask({
       title: "修复登录",
       description: "第一行\n第二行",
+      acceptanceCriteria: "- 登录成功",
       columnId,
       agent: "codex",
       workspace: "/tmp/demo",
@@ -43,6 +44,7 @@ describe("board markdown round-trip", () => {
     assert.ok(restored);
     assert.equal(restored.title, "修复登录");
     assert.equal(restored.description, "第一行\n第二行");
+    assert.equal(restored.acceptanceCriteria, "- 登录成功");
     assert.equal(restored.agent, "codex");
     assert.equal(restored.workspace, "/tmp/demo");
     assert.equal(restored.templateId, "bugfix");

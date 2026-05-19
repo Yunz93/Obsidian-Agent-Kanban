@@ -1,4 +1,5 @@
 import { DEFAULT_COLUMNS, AgentKanbanColumn, AgentTask, BoardState } from "./types";
+import { AgentProvider } from "../settings/settings";
 
 export function createId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -33,8 +34,9 @@ export function createColumnId(title: string): string {
 export function createTask(input: {
   title: string;
   description: string;
+  acceptanceCriteria?: string;
   columnId: string;
-  agent?: "codex";
+  agent?: AgentProvider;
   workspace?: string;
   templateId?: string;
 }): AgentTask {
@@ -44,6 +46,7 @@ export function createTask(input: {
     id: createId("task"),
     title: input.title.trim() || "未命名任务",
     description: input.description.trim(),
+    acceptanceCriteria: input.acceptanceCriteria?.trim() || undefined,
     columnId: input.columnId,
     agent: input.agent,
     workspace: input.workspace?.trim() || undefined,

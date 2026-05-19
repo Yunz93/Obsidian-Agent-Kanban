@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { findLeafIndexForBoardFile, shouldUsePreferredLeaf } from "./boardLeafPromotion";
+import {
+  findLeafIndexForAgentKanbanBoard,
+  findLeafIndexForBoardFile,
+  shouldUsePreferredLeaf,
+} from "./boardLeafPromotion";
 
 describe("findLeafIndexForBoardFile", () => {
   it("prefers the markdown leaf that already holds the board file", () => {
@@ -15,6 +19,22 @@ describe("findLeafIndexForBoardFile", () => {
   it("returns null when no markdown leaf has the file", () => {
     const leaves = [{ viewType: "markdown", filePath: "other.md" }];
     assert.equal(findLeafIndexForBoardFile(leaves, "Agent Kanban.md"), null);
+  });
+});
+
+describe("findLeafIndexForAgentKanbanBoard", () => {
+  it("finds an existing agent kanban leaf for the same board file", () => {
+    const leaves = [
+      { viewType: "agent-kanban-view", filePath: "boards/other.md" },
+      { viewType: "agent-kanban-view", filePath: "boards/demo.md" },
+    ];
+
+    assert.equal(findLeafIndexForAgentKanbanBoard(leaves, "boards/demo.md"), 1);
+  });
+
+  it("returns null when no kanban leaf has the file", () => {
+    const leaves = [{ viewType: "agent-kanban-view", filePath: "boards/other.md" }];
+    assert.equal(findLeafIndexForAgentKanbanBoard(leaves, "boards/demo.md"), null);
   });
 });
 

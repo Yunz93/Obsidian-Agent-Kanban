@@ -1,9 +1,14 @@
 /* Jira Cloud 看板风：仅用 Obsidian 主题变量，亮/暗随主题切换 */
 
+.workspace-leaf-content[data-type="agent-kanban-view"] .view-content,
+.workspace-leaf-content[data-type="agent-kanban-view"] .agent-kanban-view {
+  width: 100%;
+  max-width: none;
+}
+
 .agent-kanban-view {
   --ak-radius-s: 3px;
   --ak-radius-m: 4px;
-  --ak-column-width: 272px;
   --ak-border: var(--background-modifier-border);
   --ak-canvas: var(--background-secondary);
   --ak-column-surface: var(--background-secondary-alt, var(--background-modifier-hover));
@@ -59,33 +64,41 @@
   padding: 4px 10px;
 }
 
-/* 看板画布：横向滚动固定宽列 */
+/* 看板画布：默认 2 行 × 2 列 */
 .agent-kanban-board-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: 12px;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .agent-kanban-board {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-height: min(100%, 320px);
-  width: max-content;
-  min-width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(260px, 1fr));
+  gap: 12px;
+  width: 100%;
+  min-height: min(100%, 560px);
+  box-sizing: border-box;
+  align-items: stretch;
 }
 
 /* 列 */
 .agent-kanban-column {
-  flex: 0 0 var(--ak-column-width);
-  width: var(--ak-column-width);
-  max-width: var(--ak-column-width);
+  min-width: 0;
+  min-height: 240px;
   border-radius: var(--ak-radius-m);
   background: var(--ak-column-surface);
   display: flex;
   flex-direction: column;
-  max-height: 100%;
+  max-height: none;
+}
+
+.agent-kanban-column--archived {
+  border: 1px dashed var(--background-modifier-border);
+  background: color-mix(in srgb, var(--ak-column-surface) 88%, var(--background-primary));
 }
 
 .agent-kanban-column-header {
@@ -102,9 +115,7 @@
   font-size: var(--ak-font-body);
   font-weight: 600;
   line-height: 1.3;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-word;
 }
 
 .agent-kanban-column-count {
@@ -169,20 +180,18 @@
   gap: 6px;
 }
 
-.agent-kanban-issue-key {
+.agent-kanban-card-top .agent-kanban-card-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--ak-font-body);
+  font-weight: 600;
+  line-height: 1.35;
   color: var(--ak-key);
-  font-size: var(--ak-font-meta);
-  font-weight: 500;
-  line-height: 1.3;
-  flex-shrink: 0;
+  word-break: break-word;
 }
 
-.agent-kanban-card-title {
-  font-size: var(--ak-font-body);
-  font-weight: 500;
-  line-height: 1.35;
-  color: var(--text-normal);
-  word-break: break-word;
+.agent-kanban-card-top .agent-kanban-lozenge {
+  flex-shrink: 0;
 }
 
 .agent-kanban-card-description {
@@ -190,10 +199,8 @@
   font-size: var(--ak-font-meta);
   line-height: 1.4;
   white-space: pre-wrap;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .agent-kanban-card-meta {
@@ -362,42 +369,58 @@
   border-radius: var(--ak-radius-m);
 }
 
-/* 新建/编辑任务：纵向紧凑、输入区拉满 */
+/* 新建/编辑任务：单列、纵向宽松 */
 .agent-kanban-task-modal .modal-content {
   min-width: 440px;
-  max-width: min(560px, 92vw);
+  max-width: min(540px, 92vw);
+  padding: 14px 18px 16px;
 }
 
 .agent-kanban-task-modal h2 {
-  margin: 0 0 8px;
+  margin: 0 0 12px;
   font-size: var(--font-ui-large);
   line-height: 1.25;
 }
 
 .agent-kanban-task-form {
-  gap: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
+.agent-kanban-task-modal .setting-item,
 .agent-kanban-task-form .setting-item {
   flex-direction: column;
   align-items: stretch;
-  gap: 4px;
-  border: none;
-  padding: 4px 0;
+  gap: 6px;
+  border: none !important;
+  border-top: none !important;
+  border-bottom: none !important;
+  box-shadow: none;
+  padding: 8px 0;
+}
+
+.agent-kanban-task-modal .setting-item::before,
+.agent-kanban-task-modal .setting-item::after,
+.agent-kanban-task-form .setting-item::before,
+.agent-kanban-task-form .setting-item::after {
+  display: none;
+  content: none;
 }
 
 .agent-kanban-task-form .setting-item-info {
   margin-right: 0;
+  padding: 0;
 }
 
 .agent-kanban-task-form .setting-item-name {
   font-size: var(--font-ui-small);
   font-weight: 600;
+  line-height: 1.3;
 }
 
 .agent-kanban-task-form .setting-item-description {
-  font-size: var(--font-ui-smaller);
-  line-height: 1.35;
+  display: none;
 }
 
 .agent-kanban-task-form .setting-item-control {
@@ -412,21 +435,110 @@
   box-sizing: border-box;
 }
 
+.agent-kanban-task-form .setting-item-control input[type="text"],
+.agent-kanban-task-form .setting-item-control textarea {
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-small);
+  line-height: 1.35;
+}
+
 .agent-kanban-task-form .setting-item-control input[type="text"] {
-  min-height: 34px;
-  font-size: var(--font-ui-medium);
+  min-height: 32px;
+  height: auto;
+  padding: 6px 10px;
 }
 
 .agent-kanban-task-form .setting-item-control textarea {
-  min-height: 112px;
-  font-size: var(--font-ui-small);
-  line-height: 1.45;
+  min-height: 88px;
+  padding: 8px 10px;
   resize: vertical;
 }
 
+.agent-kanban-task-form .setting-item-control input[type="text"]::placeholder,
+.agent-kanban-task-form .setting-item-control textarea::placeholder,
+.agent-kanban-task-form .agent-kanban-workspace-combobox-input::placeholder {
+  font-family: inherit;
+  font-size: var(--font-ui-smaller);
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--text-faint);
+  opacity: 1;
+}
+
+.agent-kanban-task-form .setting-item-control input[type="text"]::-webkit-input-placeholder,
+.agent-kanban-task-form .setting-item-control textarea::-webkit-input-placeholder,
+.agent-kanban-task-form .agent-kanban-workspace-combobox-input::-webkit-input-placeholder {
+  font-family: inherit;
+  font-size: var(--font-ui-smaller);
+  font-weight: 400;
+  color: var(--text-faint);
+  opacity: 1;
+}
+
 .agent-kanban-task-form .agent-kanban-form-actions {
-  padding-top: 8px;
-  margin-top: 2px;
+  padding-top: 12px;
+  margin-top: 4px;
+}
+
+.agent-kanban-workspace-combobox-host {
+  width: 100%;
+}
+
+.agent-kanban-workspace-combobox {
+  position: relative;
+  width: 100%;
+}
+
+.agent-kanban-workspace-combobox-input {
+  width: 100%;
+  min-height: 32px;
+  height: auto;
+  padding: 6px 10px;
+  border-radius: var(--input-radius);
+  border: var(--input-border-width) solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-small);
+  line-height: 1.35;
+  box-sizing: border-box;
+}
+
+.agent-kanban-workspace-combobox-input:focus {
+  border-color: var(--interactive-accent);
+  outline: none;
+}
+
+.agent-kanban-workspace-combobox-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 50;
+  max-height: 220px;
+  overflow-y: auto;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+}
+
+.agent-kanban-workspace-combobox-item {
+  padding: 8px 10px;
+  font-size: var(--font-ui-small);
+  line-height: 1.35;
+  cursor: pointer;
+  word-break: break-all;
+}
+
+.agent-kanban-workspace-combobox-item:hover {
+  background: var(--background-modifier-hover);
+}
+
+.agent-kanban-workspace-combobox-empty {
+  padding: 8px 10px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
 }
 
 .agent-kanban-run-history-list {
@@ -486,4 +598,303 @@
   margin-top: 12px;
   color: var(--text-muted);
   font-size: var(--font-ui-small);
+}
+
+/* Agent 对话二级界面 */
+.agent-kanban-dialog-modal {
+  width: min(96vw, 1280px) !important;
+  max-width: min(96vw, 1280px) !important;
+}
+
+.agent-kanban-dialog-modal--history {
+  width: min(98vw, 1440px) !important;
+  max-width: min(98vw, 1440px) !important;
+}
+
+.agent-kanban-dialog-modal .modal-content {
+  width: 100%;
+  max-width: none;
+  max-height: min(90vh, 960px);
+  padding: 16px 18px 14px;
+  box-sizing: border-box;
+}
+
+.agent-kanban-dialog-modal-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: min(72vh, 640px);
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.agent-kanban-dialog-modal-content > h2 {
+  margin: 0;
+  font-size: var(--font-ui-large);
+  line-height: 1.25;
+}
+
+.agent-kanban-dialog-modal-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-kanban-dialog-modal-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-kanban-dialog-modal-body {
+  flex: 1;
+  min-height: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.agent-kanban-task-detail-summary {
+  flex-shrink: 0;
+  max-height: min(240px, 35vh);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--ak-border);
+  border-radius: var(--ak-radius-m);
+  background: var(--background-secondary);
+}
+
+.agent-kanban-task-detail-block + .agent-kanban-task-detail-block {
+  padding-top: 10px;
+  border-top: 1px solid var(--ak-border);
+}
+
+.agent-kanban-task-detail-label {
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+  color: var(--ak-muted);
+  margin-bottom: 6px;
+}
+
+.agent-kanban-task-detail-body {
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+}
+
+.agent-kanban-markdown {
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.agent-kanban-markdown p {
+  margin: 0 0 0.55em;
+}
+
+.agent-kanban-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.agent-kanban-markdown ul,
+.agent-kanban-markdown ol {
+  margin: 0.25em 0 0.55em;
+  padding-left: 1.35em;
+}
+
+.agent-kanban-markdown pre {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.agent-kanban-dialog-row--user .agent-kanban-markdown {
+  color: var(--text-on-accent);
+}
+
+.agent-kanban-dialog-row--user .agent-kanban-markdown a {
+  color: var(--text-on-accent);
+  text-decoration: underline;
+}
+
+.agent-kanban-dialog-row--user .agent-kanban-markdown code {
+  background: color-mix(in srgb, var(--text-on-accent) 12%, transparent);
+}
+
+.agent-kanban-dialog-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.agent-kanban-dialog {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ak-border);
+  border-radius: var(--ak-radius-m);
+  background: var(--background-primary);
+  overflow: hidden;
+}
+
+.agent-kanban-dialog-thread {
+  flex: 1;
+  overflow: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.agent-kanban-dialog-empty {
+  color: var(--ak-muted);
+  font-size: var(--font-ui-small);
+  text-align: center;
+  padding: 24px 12px;
+}
+
+.agent-kanban-dialog-row {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.agent-kanban-dialog-row--user {
+  align-self: flex-end;
+  max-width: min(100%, 640px);
+}
+
+.agent-kanban-dialog-row--assistant,
+.agent-kanban-dialog-row--system {
+  align-self: stretch;
+}
+
+.agent-kanban-dialog-bubble {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--ak-radius-m);
+  border: 1px solid var(--ak-border);
+  background: var(--background-secondary);
+  box-sizing: border-box;
+}
+
+.agent-kanban-dialog-row--user .agent-kanban-dialog-bubble {
+  background: var(--interactive-accent);
+  border-color: transparent;
+  color: var(--text-on-accent);
+}
+
+.agent-kanban-dialog-row--user .agent-kanban-dialog-role {
+  color: color-mix(in srgb, var(--text-on-accent) 85%, transparent);
+}
+
+.agent-kanban-dialog-role {
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+  margin-bottom: 6px;
+  color: var(--ak-muted);
+}
+
+.agent-kanban-dialog-text {
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.agent-kanban-dialog-text--plain {
+  white-space: pre-wrap;
+}
+
+.agent-kanban-dialog-error {
+  margin: 0 12px 12px;
+  padding: 8px 10px;
+  border-radius: var(--ak-radius-m);
+  border: 1px solid color-mix(in srgb, var(--text-error) 35%, transparent);
+  background: color-mix(in srgb, var(--text-error) 8%, transparent);
+  color: var(--text-error);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.4;
+  white-space: pre-wrap;
+}
+
+.agent-kanban-history-layout {
+  flex: 1;
+  min-height: 360px;
+  display: grid;
+  grid-template-columns: minmax(240px, 30%) minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+}
+
+.agent-kanban-history-sidebar {
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.agent-kanban-history-main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.agent-kanban-history-run {
+  border: 1px solid var(--ak-border);
+  border-radius: var(--ak-radius-m);
+  padding: 10px 12px;
+  background: var(--background-secondary);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.agent-kanban-history-run:hover {
+  border-color: var(--interactive-accent);
+}
+
+.agent-kanban-history-run--active {
+  border-color: var(--interactive-accent);
+  background: color-mix(in srgb, var(--interactive-accent) 10%, var(--background-secondary));
+}
+
+.agent-kanban-history-run-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agent-kanban-history-run-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .agent-kanban-board {
+    grid-template-columns: 1fr;
+    grid-auto-rows: minmax(200px, auto);
+  }
+
+  .agent-kanban-history-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(280px, 1fr);
+  }
+
+  .agent-kanban-history-sidebar {
+    max-height: 200px;
+  }
 }

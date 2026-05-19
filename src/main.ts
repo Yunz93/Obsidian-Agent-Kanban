@@ -11,9 +11,11 @@ import {
 import { findAvailableBoardPath } from "./board/boardCreatePath";
 import { createDefaultBoardState } from "./board/boardState";
 import { serializeBoard } from "./markdown/serializeBoard";
-import { AgentKanbanSettings, DEFAULT_SETTINGS } from "./settings/settings";
+import { AgentKanbanSettings, AgentProvider, DEFAULT_SETTINGS } from "./settings/settings";
 import { AgentKanbanSettingTab } from "./settings/SettingsTab";
 import { CodexAdapter } from "./agent/codex/CodexAdapter";
+import { CursorAdapter } from "./agent/cursor/CursorAdapter";
+import { AgentAdapter } from "./agent/types";
 import { RunLogWriter } from "./runs/runLogWriter";
 import { RunScheduler } from "./scheduler/RunScheduler";
 import { RunSessionTracker } from "./runs/RunSessionTracker";
@@ -26,29 +28,39 @@ import {
   findLeafIndexForBoardFile,
   shouldUsePreferredLeaf,
 } from "./workspace/boardLeafPromotion";
-import { restoreAgentKanbanLeaves } from "./workspace/restoreBoardLeaves";
+import {
+  findAgentKanbanLeafIndices,
+  isRedundantMarkdownLeafForBoard,
+  selectDuplicateAgentKanbanLeafIndices,
+} from "./workspace/boardLeafFocus";
+import { boardFilePathFromViewState, restoreAgentKanbanLeaves } from "./workspace/restoreBoardLeaves";
 import { discoverCodexPath } from "./agent/codex/codexCommand";
+import { discoverCursorPath } from "./agent/cursor/cursorCommand";
 
 const BOARD_VIEW_PROMOTION_MAX_ATTEMPTS = 20;
 const BOARD_VIEW_PROMOTION_RETRY_MS = 50;
 
 export default class AgentKanbanPlugin extends Plugin {
+  private boardPromotionChains = new Map<string, Promise<boolean>>();
+
   settings!: AgentKanbanSettings;
   runLogWriter!: RunLogWriter;
   runSessionTracker!: RunSessionTracker;
   lockManager!: WorkspaceLockManager;
   scheduler!: RunScheduler;
   codexAdapter!: CodexAdapter;
+  cursorAdapter!: CursorAdapter;
 
   async onload(): Promise<void> {
     await this.loadSettings();
-    await this.ensureCodexPathConfigured();
+    await this.ensureAgentPathsConfigured();
 
     this.runLogWriter = new RunLogWriter(this.app, this.settings.runLogDir);
     this.runSessionTracker = new RunSessionTracker();
     this.lockManager = new WorkspaceLockManager();
     this.scheduler = new RunScheduler(this.settings, this.lockManager);
     this.codexAdapter = new CodexAdapter(this.app, this.settings.codexPath, this.runLogWriter);
+    this.cursorAdapter = new CursorAdapter(this.settings.cursorPath, this.runLogWriter);
 
     this.registerView(VIEW_TYPE_AGENT_KANBAN, (leaf: WorkspaceLeaf) => new AgentKanbanView(leaf, this));
 
@@ -102,9 +114,9 @@ export default class AgentKanbanPlugin extends Plugin {
 
     this.addCommand({
       id: "check-codex-config",
-      name: "检查 Codex 配置",
+      name: "检查 Agent Provider 配置",
       callback: () => {
-        void this.checkCodexConfig();
+        void this.checkAgentProviderConfig();
       },
     });
 
@@ -121,29 +133,52 @@ export default class AgentKanbanPlugin extends Plugin {
   }
 
   async loadSettings(): Promise<void> {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const loaded = await this.loadData();
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, loaded);
+    if (!Array.isArray(this.settings.workspaceHistory)) {
+      this.settings.workspaceHistory = [];
+    }
   }
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
     this.runLogWriter?.updateRunLogDir(this.settings.runLogDir);
     this.codexAdapter?.updateCodexPath(this.settings.codexPath);
+    this.cursorAdapter?.updateCursorPath(this.settings.cursorPath);
     this.scheduler?.updateSettings(this.settings);
   }
 
-  private async ensureCodexPathConfigured(): Promise<void> {
+  getAgentAdapter(agentProvider: AgentProvider = this.settings.agentProvider): AgentAdapter {
+    if (agentProvider === "cursor") {
+      return this.cursorAdapter;
+    }
+
+    return this.codexAdapter;
+  }
+
+  private async ensureAgentPathsConfigured(): Promise<void> {
+    let changed = false;
     const current = this.settings.codexPath.trim();
-    if (current && current !== "codex" && current.includes("/")) {
-      return;
+    if (!current || current === "codex" || !current.includes("/")) {
+      const discovered = discoverCodexPath();
+      if (discovered !== current) {
+        this.settings.codexPath = discovered;
+        changed = true;
+      }
     }
 
-    const discovered = discoverCodexPath();
-    if (discovered === current) {
-      return;
+    const currentCursor = this.settings.cursorPath.trim();
+    if (!currentCursor || currentCursor === "cursor-agent" || !currentCursor.includes("/")) {
+      const discovered = discoverCursorPath();
+      if (discovered !== currentCursor) {
+        this.settings.cursorPath = discovered;
+        changed = true;
+      }
     }
 
-    this.settings.codexPath = discovered;
-    await this.saveSettings();
+    if (changed) {
+      await this.saveSettings();
+    }
   }
 
   async createBoardFile(folderPath = ""): Promise<void> {
@@ -189,6 +224,11 @@ export default class AgentKanbanPlugin extends Plugin {
   }
 
   async openBoard(file: TFile): Promise<void> {
+    const focused = await this.focusBoardFile(file, this.app.workspace.getLeaf(false));
+    if (focused) {
+      return;
+    }
+
     const leaf = this.app.workspace.getLeaf(false);
     await leaf.setViewState({
       type: VIEW_TYPE_AGENT_KANBAN,
@@ -196,6 +236,7 @@ export default class AgentKanbanPlugin extends Plugin {
       active: true,
     });
 
+    this.consolidateBoardLeaves(file.path, leaf);
     this.app.workspace.revealLeaf(leaf);
   }
 
@@ -204,23 +245,32 @@ export default class AgentKanbanPlugin extends Plugin {
       return;
     }
 
-    void this.promoteFileToBoardViewWithRetry(file, preferredLeaf, 0);
+    const previous = this.boardPromotionChains.get(file.path) ?? Promise.resolve(false);
+    const next = previous
+      .catch(() => false)
+      .then(() => this.promoteFileToBoardViewWithRetry(file, preferredLeaf, 0));
+    this.boardPromotionChains.set(file.path, next);
+    void next.finally(() => {
+      if (this.boardPromotionChains.get(file.path) === next) {
+        this.boardPromotionChains.delete(file.path);
+      }
+    });
   }
 
   private async promoteFileToBoardViewWithRetry(
     file: TFile,
     preferredLeaf: WorkspaceLeaf | undefined,
     attempt: number,
-  ): Promise<void> {
-    const promoted = await this.promoteFileToBoardView(file, preferredLeaf);
-    if (promoted || attempt >= BOARD_VIEW_PROMOTION_MAX_ATTEMPTS) {
-      return;
+  ): Promise<boolean> {
+    const focused = await this.focusBoardFile(file, preferredLeaf);
+    if (focused || attempt >= BOARD_VIEW_PROMOTION_MAX_ATTEMPTS) {
+      return focused;
     }
 
     await new Promise((resolve) => {
       window.setTimeout(resolve, BOARD_VIEW_PROMOTION_RETRY_MS);
     });
-    await this.promoteFileToBoardViewWithRetry(file, preferredLeaf, attempt + 1);
+    return this.promoteFileToBoardViewWithRetry(file, preferredLeaf, attempt + 1);
   }
 
   private async promoteOpenBoardLeaves(): Promise<void> {
@@ -230,7 +280,7 @@ export default class AgentKanbanPlugin extends Plugin {
         continue;
       }
 
-      await this.promoteFileToBoardView(view.file, leaf);
+      await this.focusBoardFile(view.file, leaf);
     }
   }
 
@@ -268,13 +318,14 @@ export default class AgentKanbanPlugin extends Plugin {
       };
     }
 
-    return { viewType: view.getViewType() };
+    const filePath = boardFilePathFromViewState((leaf.getViewState().state ?? {}) as Record<string, unknown>);
+    return {
+      viewType: view.getViewType(),
+      filePath: filePath ?? undefined,
+    };
   }
 
-  private async promoteFileToBoardView(
-    file: TFile,
-    preferredLeaf?: WorkspaceLeaf,
-  ): Promise<boolean> {
+  private async focusBoardFile(file: TFile, preferredLeaf?: WorkspaceLeaf): Promise<boolean> {
     if (file.extension !== "md") {
       return false;
     }
@@ -282,6 +333,13 @@ export default class AgentKanbanPlugin extends Plugin {
     const content = await this.app.vault.cachedRead(file);
     if (!isAgentKanbanBoard(content)) {
       return false;
+    }
+
+    const primaryLeaf = this.consolidateBoardLeaves(file.path);
+    if (primaryLeaf) {
+      this.detachRedundantBoardOpenLeaf(preferredLeaf, file.path, primaryLeaf);
+      this.app.workspace.revealLeaf(primaryLeaf);
+      return true;
     }
 
     const leaf = this.findLeafForBoardFile(file, preferredLeaf);
@@ -296,13 +354,13 @@ export default class AgentKanbanPlugin extends Plugin {
     const viewType = leaf.view.getViewType();
     if (viewType === VIEW_TYPE_AGENT_KANBAN) {
       const view = leaf.view;
-      if (view instanceof AgentKanbanView && view.hasFile(file)) {
-        return true;
-      }
-
-      if (view instanceof AgentKanbanView) {
+      if (view instanceof AgentKanbanView && !view.hasFile(file)) {
         await view.setFile(file);
       }
+
+      this.consolidateBoardLeaves(file.path, leaf);
+      this.detachRedundantBoardOpenLeaf(preferredLeaf, file.path, leaf);
+      this.app.workspace.revealLeaf(leaf);
       return true;
     }
 
@@ -310,18 +368,77 @@ export default class AgentKanbanPlugin extends Plugin {
       return false;
     }
 
+    const existingAfterWait = this.consolidateBoardLeaves(file.path);
+    if (existingAfterWait) {
+      this.detachRedundantBoardOpenLeaf(leaf, file.path, existingAfterWait);
+      this.detachRedundantBoardOpenLeaf(preferredLeaf, file.path, existingAfterWait);
+      this.app.workspace.revealLeaf(existingAfterWait);
+      return true;
+    }
+
     await leaf.setViewState({
       type: VIEW_TYPE_AGENT_KANBAN,
       state: { file: file.path },
       active: true,
     });
+
+    const primary = this.consolidateBoardLeaves(file.path, leaf) ?? leaf;
+    this.detachRedundantBoardOpenLeaf(preferredLeaf, file.path, primary);
+    this.app.workspace.revealLeaf(primary);
     return true;
   }
 
-  private async checkCodexConfig(): Promise<void> {
+  /** 合并同文件的多个看板 leaf，返回保留的主 leaf */
+  private consolidateBoardLeaves(filePath: string, preferredPrimary?: WorkspaceLeaf): WorkspaceLeaf | null {
+    const kanbanLeaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_AGENT_KANBAN);
+    const snapshots = kanbanLeaves.map((leaf) => this.snapshotLeaf(leaf));
+    const matchingIndices = findAgentKanbanLeafIndices(snapshots, filePath);
+
+    if (matchingIndices.length === 0) {
+      return null;
+    }
+
+    const preferredIndex =
+      preferredPrimary !== undefined
+        ? kanbanLeaves.indexOf(preferredPrimary)
+        : -1;
+    const primaryIndex = matchingIndices.includes(preferredIndex)
+      ? preferredIndex
+      : matchingIndices[0];
+
+    for (const duplicateIndex of selectDuplicateAgentKanbanLeafIndices(
+      matchingIndices,
+      primaryIndex,
+    )) {
+      kanbanLeaves[duplicateIndex]?.detach();
+    }
+
+    return kanbanLeaves[primaryIndex] ?? null;
+  }
+
+  private detachRedundantBoardOpenLeaf(
+    leaf: WorkspaceLeaf | undefined,
+    filePath: string,
+    keepLeaf: WorkspaceLeaf,
+  ): void {
+    if (!leaf || leaf === keepLeaf) {
+      return;
+    }
+
+    const snapshot = this.snapshotLeaf(leaf);
+    if (!isRedundantMarkdownLeafForBoard(snapshot, filePath)) {
+      return;
+    }
+
+    leaf.detach();
+  }
+
+  private async checkAgentProviderConfig(): Promise<void> {
     try {
-      await this.codexAdapter.validateConfig();
-      new Notice(`Codex 配置可用：${this.settings.codexPath}`);
+      const adapter = this.getAgentAdapter();
+      await adapter.validateConfig();
+      const path = this.settings.agentProvider === "cursor" ? this.settings.cursorPath : this.settings.codexPath;
+      new Notice(`Agent Provider 配置可用：${path}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       new Notice(message);

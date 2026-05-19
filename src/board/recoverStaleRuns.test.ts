@@ -34,6 +34,32 @@ describe("recoverStaleRunStatuses", () => {
     assert.equal(recovered.tasks.task_idle?.runStatus, "idle");
   });
 
+  it("skips active tasks when skipTaskIds is provided", () => {
+    let state = createDefaultBoardState("恢复测试", "recover.md");
+    const column = findColumnByTitle(state, "待办");
+    assert.ok(column);
+    const columnId = column.id;
+
+    const runningTask = createTask({ title: "运行中", description: "", columnId });
+    runningTask.id = "task_running";
+    runningTask.runStatus = "running";
+
+    const staleTask = createTask({ title: "陈旧", description: "", columnId });
+    staleTask.id = "task_stale";
+    staleTask.runStatus = "running";
+
+    state = upsertTask(state, runningTask);
+    state = upsertTask(state, staleTask);
+
+    const { state: recovered, changed } = recoverStaleRunStatuses(state, {
+      skipTaskIds: ["task_running"],
+    });
+
+    assert.equal(changed, true);
+    assert.equal(recovered.tasks.task_running?.runStatus, "running");
+    assert.equal(recovered.tasks.task_stale?.runStatus, "unknown");
+  });
+
   it("detects stale run markers in markdown", () => {
     assert.equal(boardMarkdownMayHaveStaleRuns("  - run_status: running\n"), true);
     assert.equal(boardMarkdownMayHaveStaleRuns("  - run_status: queued\n"), true);

@@ -1,5 +1,6 @@
 import { createColumnId, createDefaultBoardState, createId, nowIso } from "../board/boardState";
 import { AgentKanbanColumn, AgentTask, BoardState, DEFAULT_COLUMNS, RunStatus } from "../board/types";
+import { AgentProvider } from "../settings/settings";
 
 export function parseBoard(markdown: string, sourcePath: string): BoardState {
   const lines = markdown.split(/\r?\n/);
@@ -90,8 +91,13 @@ function applyMeta(task: AgentTask, rawKey: string, value: string): void {
     return;
   }
 
-  if (key === "agent" && value === "codex") {
-    task.agent = "codex";
+  if (key === "acceptanceCriteria") {
+    task.acceptanceCriteria = value;
+    return;
+  }
+
+  if (key === "agent" && isAgentProvider(value)) {
+    task.agent = value;
     return;
   }
 
@@ -122,6 +128,10 @@ function applyMeta(task: AgentTask, rawKey: string, value: string): void {
   if (stringMetaKeys.includes(key as keyof AgentTask)) {
     (task as unknown as Record<string, string | undefined>)[key] = value || undefined;
   }
+}
+
+function isAgentProvider(value: string): value is AgentProvider {
+  return value === "codex" || value === "cursor";
 }
 
 function normalizeRunStatus(value: string): RunStatus {

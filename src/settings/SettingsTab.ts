@@ -1,6 +1,11 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import AgentKanbanPlugin from "../main";
-import { getAgentProviderLabel } from "./settings";
+import { AgentProvider, getAgentProviderLabel } from "./settings";
+
+const AGENT_PROVIDER_OPTIONS: Array<{ value: AgentProvider; label: string }> = [
+  { value: "codex", label: "Codex" },
+  { value: "cursor", label: "Cursor" },
+];
 
 export class AgentKanbanSettingTab extends PluginSettingTab {
   plugin: AgentKanbanPlugin;
@@ -12,25 +17,57 @@ export class AgentKanbanSettingTab extends PluginSettingTab {
 
   display(): void {
     const { containerEl } = this;
+    const provider = this.plugin.settings.agentProvider;
+
     containerEl.empty();
     containerEl.createEl("h2", { text: "Agent Kanban 设置" });
 
     new Setting(containerEl)
-      .setName("Codex 命令路径")
-      .setDesc("默认使用 PATH 中的 codex。插件会以 codex app-server 模式启动子进程执行任务。")
-      .addText((text) =>
-        text
-          .setPlaceholder("codex")
-          .setValue(this.plugin.settings.codexPath)
-          .onChange(async (value) => {
-            this.plugin.settings.codexPath = value.trim() || "codex";
-            await this.plugin.saveSettings();
-          }),
-      );
+      .setName("默认 Agent 提供方")
+      .setDesc("新建或保存任务时使用的本地 agent 工具。已有任务可单独指定，未指定时沿用此项。")
+      .addDropdown((dropdown) => {
+        for (const option of AGENT_PROVIDER_OPTIONS) {
+          dropdown.addOption(option.value, option.label);
+        }
+
+        dropdown.setValue(provider).onChange(async (value) => {
+          this.plugin.settings.agentProvider = value as AgentProvider;
+          await this.plugin.saveSettings();
+          this.display();
+        });
+      });
+
+    if (provider === "codex") {
+      new Setting(containerEl)
+        .setName("Codex 命令路径")
+        .setDesc("默认使用 PATH 中的 codex。插件会以 codex app-server 模式启动子进程执行任务。")
+        .addText((text) =>
+          text
+            .setPlaceholder("codex")
+            .setValue(this.plugin.settings.codexPath)
+            .onChange(async (value) => {
+              this.plugin.settings.codexPath = value.trim() || "codex";
+              await this.plugin.saveSettings();
+            }),
+        );
+    } else {
+      new Setting(containerEl)
+        .setName("Cursor 命令路径")
+        .setDesc("默认使用 PATH 中的 cursor-agent。插件会以 Cursor CLI 非交互模式启动子进程执行任务。")
+        .addText((text) =>
+          text
+            .setPlaceholder("cursor-agent")
+            .setValue(this.plugin.settings.cursorPath)
+            .onChange(async (value) => {
+              this.plugin.settings.cursorPath = value.trim() || "cursor-agent";
+              await this.plugin.saveSettings();
+            }),
+        );
+    }
 
     new Setting(containerEl)
       .setName("启动方式")
-      .setDesc("当前版本通过 codex app-server 直接编排，无需先打开 Codex Desktop。")
+      .setDesc("当前提供方的后台启动方式（只读）。")
       .addText((text) => text.setValue(getAgentProviderLabel(this.plugin.settings)).setDisabled(true));
 
     new Setting(containerEl)
@@ -49,7 +86,7 @@ export class AgentKanbanSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("运行日志目录")
-      .setDesc("相对 vault 根目录保存 Codex prompt、事件和摘要。")
+      .setDesc("相对 vault 根目录保存 Agent prompt、事件和摘要。")
       .addText((text) =>
         text
           .setPlaceholder(".agent-kanban/runs")
@@ -92,7 +129,7 @@ export class AgentKanbanSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("成功后自动进入待 review")
-      .setDesc("Codex 成功后只进入待 review，不会直接进入已完成。")
+      .setDesc("Agent 成功后只进入待 review，不会直接进入已完成。")
       .addToggle((toggle) =>
         toggle.setValue(this.plugin.settings.autoMoveToReview).onChange(async (value) => {
           this.plugin.settings.autoMoveToReview = value;

@@ -44,6 +44,16 @@ export class WorkspaceLockManager {
     return this.locks.get(this.createLockKey(scope, key));
   }
 
+  getActiveTaskIds(): string[] {
+    const taskIds = new Set<string>();
+    for (const lock of this.locks.values()) {
+      if (lock.scope === "task") {
+        taskIds.add(lock.taskId);
+      }
+    }
+    return [...taskIds];
+  }
+
   async normalizeWorkspaceKey(workspace: string): Promise<string> {
     const absolutePath = expandWorkspacePath(workspace);
     const realPath = existsSync(absolutePath) ? realpathSync(absolutePath) : absolutePath;

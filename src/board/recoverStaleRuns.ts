@@ -3,13 +3,22 @@ import { BoardState, RunStatus } from "./types";
 
 const STALE_RUN_STATUSES: RunStatus[] = ["running", "queued"];
 
+export interface RecoverStaleRunOptions {
+  /** 仍在内存中运行的任务，不应被标为 unknown */
+  skipTaskIds?: Iterable<string>;
+}
+
 /** 将会话中断后仍标记为 running/queued 的任务标为 unknown */
-export function recoverStaleRunStatuses(state: BoardState): { state: BoardState; changed: boolean } {
+export function recoverStaleRunStatuses(
+  state: BoardState,
+  options: RecoverStaleRunOptions = {},
+): { state: BoardState; changed: boolean } {
+  const skipTaskIds = new Set(options.skipTaskIds ?? []);
   const next = cloneBoardState(state);
   let changed = false;
 
   for (const task of Object.values(next.tasks)) {
-    if (!STALE_RUN_STATUSES.includes(task.runStatus)) {
+    if (skipTaskIds.has(task.id) || !STALE_RUN_STATUSES.includes(task.runStatus)) {
       continue;
     }
 

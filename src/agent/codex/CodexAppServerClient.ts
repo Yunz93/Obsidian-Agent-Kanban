@@ -3,6 +3,8 @@ import { createInterface } from "readline";
 import { buildCodexSpawnEnv, resolveCodexLaunchCommand } from "./codexCommand";
 import { formatJsonRpcError } from "./jsonRpcError";
 
+const DEFAULT_TURN_TIMEOUT_MS = 60 * 60 * 1000;
+
 type JsonRpcId = number;
 
 interface PendingRequest {
@@ -237,7 +239,7 @@ export class CodexAppServerClient {
     }
   }
 
-  private waitForTurnCompletion(turnId: string, timeoutMs = 300_000): Promise<AppServerTurn> {
+  private waitForTurnCompletion(turnId: string, timeoutMs = DEFAULT_TURN_TIMEOUT_MS): Promise<AppServerTurn> {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.turnCompletionResolvers.delete(turnId);

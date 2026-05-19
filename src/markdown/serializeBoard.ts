@@ -36,6 +36,10 @@ export function serializeBoard(state: BoardState): string {
         lines.push(`  - description: ${escapeLine(task.description)}`);
       }
 
+      if (task.acceptanceCriteria) {
+        lines.push(`  - acceptance_criteria: ${escapeLine(task.acceptanceCriteria)}`);
+      }
+
       for (const key of META_KEYS) {
         const value = task[key];
         if (value !== undefined && value !== "") {

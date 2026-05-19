@@ -73,6 +73,10 @@ export class RunSessionTracker {
     return this.sessions.get(taskId);
   }
 
+  getActiveTaskIds(): string[] {
+    return [...this.sessions.keys()];
+  }
+
   subscribe(taskId: string, listener: () => void): () => void {
     const bucket = this.listeners.get(taskId) ?? new Set();
     bucket.add(listener);

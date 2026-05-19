@@ -8,11 +8,12 @@
 - 以 `obsidian-community/obsidian-kanban` 作为 Markdown-backed Kanban 行为的基础项目和参考对象。
 - 以 `openai/symphony` 作为隔离、可观察、多 agent 任务执行编排的参考实现。
 - 支持本地多 agent 工具对接。
-- 支持 agent 预置任务编排模板：`待办`、`开发中`、`待 review`、`已完成`。
+- 支持 agent 预置任务编排模板：`待办`、`开发中`、`待 review`、`已完成`、`已归档`。
 - 项目文档、产品说明、方案设计和面向用户的说明默认使用中文；只有目标文件或生态惯例明确要求英文时才使用英文。
 
 ## 项目规则
 
+- 插件构建产物默认同步到本机 iCloud Obsidian 目录（`npm run sync`）：`Documents/.obsidian/plugins/agent-kanban/` 与 `Documents/Obsidian/.obsidian/plugins/agent-kanban/`。用户说「同步」或交付可运行版本时执行。
 - 大范围修改前，先阅读当前实现，并遵循已有模式。
 - 用户可见的术语要与默认工作流列名保持一致。
 - Markdown 文件视为长期维护的产品文档。行为、配置或工作流语义变化时，要同步更新文档。

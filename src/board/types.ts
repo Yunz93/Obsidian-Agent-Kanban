@@ -1,4 +1,6 @@
-export const DEFAULT_COLUMNS = ["待办", "开发中", "待 review", "已完成"] as const;
+import { AgentProvider } from "../settings/settings";
+
+export const DEFAULT_COLUMNS = ["待办", "开发中", "待 review", "已完成", "已归档"] as const;
 
 export type DefaultColumnTitle = (typeof DEFAULT_COLUMNS)[number];
 
@@ -23,8 +25,10 @@ export interface AgentTask {
   id: string;
   title: string;
   description: string;
+  /** 验收项，写入 prompt */
+  acceptanceCriteria?: string;
   columnId: string;
-  agent?: "codex";
+  agent?: AgentProvider;
   workspace?: string;
   templateId?: string;
   runStatus: RunStatus;
@@ -48,7 +52,7 @@ export interface BoardState {
 export interface AgentRun {
   id: string;
   taskId: string;
-  agentId: "codex";
+  agentId: AgentProvider;
   workspaceKey: string;
   startedAt: string;
   endedAt?: string;

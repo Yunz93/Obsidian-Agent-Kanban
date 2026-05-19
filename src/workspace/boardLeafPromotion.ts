@@ -1,4 +1,5 @@
 export const MARKDOWN_VIEW_TYPE = "markdown";
+export const AGENT_KANBAN_VIEW_TYPE = "agent-kanban-view";
 
 export interface LeafSnapshot {
   viewType: string;
@@ -9,6 +10,14 @@ export interface LeafSnapshot {
 export function findLeafIndexForBoardFile(leaves: LeafSnapshot[], filePath: string): number | null {
   const index = leaves.findIndex(
     (leaf) => leaf.viewType === MARKDOWN_VIEW_TYPE && leaf.filePath === filePath,
+  );
+  return index >= 0 ? index : null;
+}
+
+/** 找到已打开同一看板文件的 Agent Kanban leaf 下标 */
+export function findLeafIndexForAgentKanbanBoard(leaves: LeafSnapshot[], filePath: string): number | null {
+  const index = leaves.findIndex(
+    (leaf) => leaf.viewType === AGENT_KANBAN_VIEW_TYPE && leaf.filePath === filePath,
   );
   return index >= 0 ? index : null;
 }

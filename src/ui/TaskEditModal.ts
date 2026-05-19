@@ -3,7 +3,7 @@ import { createTask } from "../board/boardState";
 import { AgentTask } from "../board/types";
 import { getConfiguredAgent } from "../settings/settings";
 import type { AgentKanbanSettings } from "../settings/settings";
-import { DEFAULT_TEMPLATES } from "../templates/defaultTemplates";
+import { mountWorkspaceHistoryField } from "./workspaceHistoryField";
 
 export interface TaskEditResult {
   task: AgentTask;
@@ -12,8 +12,9 @@ export interface TaskEditResult {
 export class TaskEditModal extends Modal {
   private titleValue: string;
   private descriptionValue: string;
+  private acceptanceCriteriaValue: string;
   private workspaceValue: string;
-  private templateValue: string;
+  private workspaceFieldDestroy?: () => void;
 
   constructor(
     app: App,
@@ -22,12 +23,13 @@ export class TaskEditModal extends Modal {
     private agentProviderLabel: string,
     private onSubmit: (result: TaskEditResult) => void,
     private existingTask?: AgentTask,
+    private workspaceHistory: string[] = [],
   ) {
     super(app);
     this.titleValue = existingTask?.title ?? "";
     this.descriptionValue = existingTask?.description ?? "";
+    this.acceptanceCriteriaValue = existingTask?.acceptanceCriteria ?? "";
     this.workspaceValue = existingTask?.workspace ?? "";
-    this.templateValue = existingTask?.templateId ?? DEFAULT_TEMPLATES[0].id;
   }
 
   onOpen(): void {
@@ -39,70 +41,87 @@ export class TaskEditModal extends Modal {
     const form = contentEl.createDiv({ cls: "agent-kanban-form agent-kanban-task-form" });
 
     new Setting(form)
-      .setName("标题")
-      .addText((text) =>
+      .setName("任务标题")
+      .addText((text) => {
+        text.inputEl.setAttr("placeholder", "简要描述任务目标");
         text.setValue(this.titleValue).onChange((value) => {
           this.titleValue = value;
-        }),
-      );
+        });
+      });
 
     new Setting(form)
-      .setName("描述")
-      .addTextArea((textarea) =>
+      .setName("任务内容")
+      .addTextArea((textarea) => {
+        textarea.inputEl.rows = 4;
+        textarea.inputEl.setAttr("placeholder", "背景、范围与实现要求");
         textarea.setValue(this.descriptionValue).onChange((value) => {
           this.descriptionValue = value;
-        }),
-      );
+        });
+      });
+
+    new Setting(form)
+      .setName("验收项")
+      .addTextArea((textarea) => {
+        textarea.inputEl.rows = 3;
+        textarea.inputEl.setAttr("placeholder", "验收标准，可逐条列出");
+        textarea.setValue(this.acceptanceCriteriaValue).onChange((value) => {
+          this.acceptanceCriteriaValue = value;
+        });
+      });
 
     new Setting(form)
       .setName("Agent")
-      .setDesc("来自插件设置，新建任务将使用此执行方式。")
       .addText((text) => text.setValue(this.agentProviderLabel).setDisabled(true));
 
-    new Setting(form)
-      .setName("工作目录")
-      .setDesc("Agent 执行时使用的仓库或目录。")
-      .addText((text) =>
-        text.setValue(this.workspaceValue).onChange((value) => {
-          this.workspaceValue = value;
-        }),
-      );
-
-    new Setting(form)
-      .setName("模板")
-      .addDropdown((dropdown) => {
-        for (const template of DEFAULT_TEMPLATES) {
-          dropdown.addOption(template.id, template.name);
-        }
-
-        dropdown.setValue(this.templateValue).onChange((value) => {
-          this.templateValue = value;
-        });
-      });
+    this.renderWorkspaceField(form);
 
     const actions = form.createDiv({ cls: "agent-kanban-form-actions" });
     actions.createEl("button", { text: "取消" }).onClickEvent(() => this.close());
     actions.createEl("button", { text: "保存", cls: "mod-cta" }).onClickEvent(() => this.submit());
   }
 
+  onClose(): void {
+    this.workspaceFieldDestroy?.();
+    this.workspaceFieldDestroy = undefined;
+    super.onClose();
+  }
+
+  private renderWorkspaceField(form: HTMLElement): void {
+    const setting = new Setting(form).setName("工作目录");
+
+    const control = setting.controlEl.createDiv({ cls: "agent-kanban-workspace-combobox-host" });
+    const field = mountWorkspaceHistoryField(control, {
+      value: this.workspaceValue,
+      history: this.workspaceHistory,
+      onChange: (value) => {
+        this.workspaceValue = value;
+      },
+    });
+    this.workspaceFieldDestroy = field.destroy;
+  }
+
   private submit(): void {
     const agent = getConfiguredAgent(this.settings);
+    const acceptanceCriteria = this.acceptanceCriteriaValue.trim() || undefined;
+    const workspace = this.workspaceValue.trim() || undefined;
+
     const task = this.existingTask
       ? {
           ...this.existingTask,
           title: this.titleValue.trim() || "未命名任务",
           description: this.descriptionValue.trim(),
+          acceptanceCriteria,
           agent,
-          workspace: this.workspaceValue.trim() || undefined,
-          templateId: this.templateValue,
+          workspace,
+          templateId: undefined,
         }
       : createTask({
           title: this.titleValue,
           description: this.descriptionValue,
+          acceptanceCriteria,
           columnId: this.columnId,
           agent,
           workspace: this.workspaceValue,
-          templateId: this.templateValue,
         });
 
     this.onSubmit({ task });
