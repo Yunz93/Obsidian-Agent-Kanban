@@ -58,8 +58,84 @@ export function buildCursorAgentArgs(prompt: string): string[] {
   return ["--trust", "-p", prompt, "--output-format", "text"];
 }
 
+/** handoff：在终端中启动交互式 Agent（支持 Plan 模式）；不可使用 --trust（仅 -p 模式支持） */
+export function buildCursorHandoffArgs(input: {
+  workspace: string;
+  chatId: string;
+  prompt: string;
+  usePlan?: boolean;
+}): string[] {
+  const args = ["--workspace", input.workspace, "--resume", input.chatId];
+  if (input.usePlan) {
+    args.push("--plan");
+  }
+  args.push(input.prompt);
+  return args;
+}
+
 export function formatCursorAgentCommand(resolvedCursorPath: string): string {
   return `${resolvedCursorPath} --trust -p <prompt> --output-format text`;
+}
+
+export function formatCursorHandoffShellCommand(resolvedCursorPath: string, args: string[]): string {
+  return [resolvedCursorPath, ...args.map(shellQuote)].join(" ");
+}
+
+/** 生成交接脚本：prompt 用 heredoc，避免 AppleScript / shell 引号问题 */
+export function buildCursorHandoffShellScript(input: {
+  resolvedCursorPath: string;
+  cwd: string;
+  chatId: string;
+  prompt: string;
+  usePlan?: boolean;
+}): string {
+  const delimiter = chooseHeredocDelimiter(input.prompt);
+  const execParts = [
+    shellQuote(input.resolvedCursorPath),
+    "--workspace",
+    shellQuote(input.cwd),
+    "--resume",
+    shellQuote(input.chatId),
+  ];
+  if (input.usePlan) {
+    execParts.push("--plan");
+  }
+
+  return [
+    "#!/usr/bin/env bash",
+    "set -euo pipefail",
+    `cd ${shellQuote(input.cwd)}`,
+    `PROMPT=$(cat <<'${delimiter}'`,
+    input.prompt,
+    delimiter,
+    ")",
+    `exec ${execParts.join(" ")} -- "$PROMPT"`,
+    "",
+  ].join("\n");
+}
+
+function chooseHeredocDelimiter(body: string): string {
+  const base = "AGENT_KANBAN_PROMPT";
+  if (!body.includes(base)) {
+    return base;
+  }
+
+  for (let index = 0; index < 100; index += 1) {
+    const candidate = `${base}_${index}`;
+    if (!body.includes(candidate)) {
+      return candidate;
+    }
+  }
+
+  return `${base}_FALLBACK`;
+}
+
+export function shellQuote(value: string): string {
+  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value)) {
+    return value;
+  }
+
+  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 export function buildCursorSpawnEnv(

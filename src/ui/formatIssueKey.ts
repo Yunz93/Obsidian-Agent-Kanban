@@ -20,6 +20,7 @@ const RUN_STATUS_LABELS: Record<RunStatus, string> = {
   idle: "空闲",
   queued: "排队中",
   running: "运行中",
+  in_session: "Session 进行中",
   succeeded: "成功",
   failed: "失败",
   cancelled: "已取消",
@@ -31,6 +32,7 @@ export function getRunStatusLozengeClass(status: RunStatus): string {
   switch (status) {
     case "running":
     case "queued":
+    case "in_session":
       return "agent-kanban-lozenge--in-progress";
     case "succeeded":
       return "agent-kanban-lozenge--success";

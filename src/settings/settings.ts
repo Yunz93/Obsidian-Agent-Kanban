@@ -4,6 +4,8 @@ export type SameWorkspacePolicy = "queue" | "block";
 
 export type AgentProvider = "codex" | "cursor";
 
+export type ExecutionMode = "native_session" | "wait";
+
 export const WORKSPACE_HISTORY_LIMIT = 10;
 
 export interface AgentKanbanSettings {
@@ -11,6 +13,10 @@ export interface AgentKanbanSettings {
   codexPath: string;
   cursorPath: string;
   codexLaunchMode: "gui";
+  /** native_session：提交至 Agent 原生 GUI 会话；wait：插件内阻塞等待完成 */
+  executionMode: ExecutionMode;
+  /** Cursor handoff 时是否以 Plan 模式启动 */
+  cursorHandoffUsePlan: boolean;
   defaultSandbox: SandboxMode;
   defaultWorkspacePolicy: "vault" | "task" | "manual";
   runLogDir: string;
@@ -26,6 +32,8 @@ export const DEFAULT_SETTINGS: AgentKanbanSettings = {
   codexPath: "codex",
   cursorPath: "cursor-agent",
   codexLaunchMode: "gui",
+  executionMode: "native_session",
+  cursorHandoffUsePlan: false,
   defaultSandbox: "workspace-write",
   defaultWorkspacePolicy: "manual",
   runLogDir: ".agent-kanban/runs",

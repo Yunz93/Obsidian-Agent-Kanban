@@ -1,18 +1,14 @@
 import { App, normalizePath } from "obsidian";
+import { dialogLinesToMessages, DIALOG_FILE, loadDialogLines } from "../session/dialogIO";
 
-export type AgentDialogRole = "user" | "assistant" | "system";
-
-export interface AgentDialogMessage {
-  role: AgentDialogRole;
-  content: string;
-}
+export type { AgentDialogMessage } from "../session/dialogTypes";
 
 export interface AgentDialogContent {
-  messages: AgentDialogMessage[];
+  messages: import("../session/dialogTypes").AgentDialogMessage[];
   error?: string;
 }
 
-/** 从 run 日志目录加载用户 prompt 与 agent 回复，用于对话视图 */
+/** 从 run 目录加载会话对话（优先 dialog.jsonl，回退 prompt/summary） */
 export async function loadAgentDialogFromLog(
   app: App,
   logPath: string | undefined,
@@ -23,8 +19,18 @@ export async function loadAgentDialogFromLog(
 
   const base = normalizePath(logPath);
   const adapter = app.vault.adapter;
-  const messages: AgentDialogMessage[] = [];
 
+  const dialogLines = await loadDialogLines(app, base);
+  if (dialogLines.length > 0) {
+    const stderr = await readLogFile(adapter, `${base}/stderr.log`);
+    const resultError = await readResultError(adapter, `${base}/result.json`);
+    return {
+      messages: dialogLinesToMessages(dialogLines),
+      error: resultError || stderr,
+    };
+  }
+
+  const messages: import("../session/dialogTypes").AgentDialogMessage[] = [];
   const prompt = await readLogFile(adapter, `${base}/prompt.md`);
   if (prompt) {
     messages.push({ role: "user", content: prompt });
@@ -37,10 +43,11 @@ export async function loadAgentDialogFromLog(
 
   const stderr = await readLogFile(adapter, `${base}/stderr.log`);
   const resultError = await readResultError(adapter, `${base}/result.json`);
-  const error = resultError || stderr;
 
-  return { messages, error: error || undefined };
+  return { messages, error: resultError || stderr };
 }
+
+export { DIALOG_FILE };
 
 async function readLogFile(
   adapter: { exists: (path: string) => Promise<boolean>; read: (path: string) => Promise<string> },

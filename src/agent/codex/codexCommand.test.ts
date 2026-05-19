@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { delimiter } from "node:path";
 import { dirname } from "node:path";
 import { describe, it } from "node:test";
-import { buildCodexSpawnEnv, discoverCodexPath, resolveCodexLaunchCommand, resolveCodexPath } from "./codexCommand";
+import {
+  buildCodexSpawnEnv,
+  discoverCodexPath,
+  resolveCodexAppServerArgs,
+  resolveCodexLaunchCommand,
+  resolveCodexPath,
+} from "./codexCommand";
 
 describe("resolveCodexPath", () => {
   it("keeps an executable absolute path", () => {
@@ -62,6 +68,16 @@ describe("resolveCodexLaunchCommand", () => {
     assert.equal(launch.resolvedCodexPath, "/opt/homebrew/bin/codex");
     assert.equal(launch.executable, "/opt/homebrew/bin/node");
     assert.equal(launch.argsPrefix[0], "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js");
+  });
+});
+
+describe("resolveCodexAppServerArgs", () => {
+  it("uses proxy for gui handoff", () => {
+    assert.deepEqual(resolveCodexAppServerArgs("proxy"), ["app-server", "proxy"]);
+  });
+
+  it("uses standalone app-server for wait mode", () => {
+    assert.deepEqual(resolveCodexAppServerArgs("standalone"), ["app-server"]);
   });
 });
 

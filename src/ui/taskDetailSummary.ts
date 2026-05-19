@@ -16,11 +16,21 @@ export async function mountTaskDetailSummary(
 ): Promise<HTMLElement | undefined> {
   const description = task.description.trim();
   const acceptance = task.acceptanceCriteria?.trim() ?? "";
-  if (!description && !acceptance) {
+  const handoffLines = buildHandoffLines(task);
+  if (!description && !acceptance && handoffLines.length === 0) {
     return undefined;
   }
 
   const section = parent.createDiv({ cls: "agent-kanban-task-detail-summary" });
+
+  if (handoffLines.length > 0) {
+    const handoff = section.createDiv({ cls: "agent-kanban-task-detail-block" });
+    handoff.createDiv({ cls: "agent-kanban-task-detail-label", text: "Agent 会话" });
+    const list = handoff.createEl("ul", { cls: "agent-kanban-task-detail-handoff" });
+    for (const line of handoffLines) {
+      list.createEl("li", { text: line });
+    }
+  }
 
   if (description) {
     await renderSummaryBlock(section, "任务内容", description, options);
@@ -31,6 +41,23 @@ export async function mountTaskDetailSummary(
   }
 
   return section;
+}
+
+function buildHandoffLines(task: AgentTask): string[] {
+  const lines: string[] = [];
+  if (task.codexThreadId) {
+    lines.push(`Codex thread：${task.codexThreadId}`);
+  }
+  if (task.cursorChatId) {
+    lines.push(`Cursor chat：${task.cursorChatId}`);
+  }
+  if (task.agentHandoffCommand) {
+    lines.push(`继续命令：${task.agentHandoffCommand}`);
+  }
+  if (task.runStatus === "in_session") {
+    lines.push("请在原生 Agent GUI 中完成细化；Codex 需 idle 后点击「开发完成」。");
+  }
+  return lines;
 }
 
 async function renderSummaryBlock(

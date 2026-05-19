@@ -25,6 +25,35 @@ describe("CodexAppServerClient", () => {
     assert.equal(turn.status, "failed");
   });
 
+  it("rejects waitForTurnStarted on timeout", async () => {
+    const client = new CodexAppServerClient("codex");
+    const clientAny = client as unknown as Record<string, unknown>;
+
+    const startedPromise = (clientAny.waitForTurnStarted as (turnId: string, timeoutMs: number) => Promise<void>)(
+      "turn-1",
+      10,
+    );
+
+    await assert.rejects(startedPromise, /等待 Codex turn 启动超时/);
+  });
+
+  it("resolves waitForTurnStarted on turn/started notification", async () => {
+    const client = new CodexAppServerClient("codex");
+    const clientAny = client as unknown as Record<string, unknown>;
+
+    const startedPromise = (clientAny.waitForTurnStarted as (turnId: string, timeoutMs: number) => Promise<void>)(
+      "turn-1",
+      1000,
+    );
+
+    (clientAny.handleNotification as (message: Record<string, unknown>) => void)({
+      method: "turn/started",
+      params: { turn: { id: "turn-1" } },
+    });
+
+    await startedPromise;
+  });
+
   it("rejects pending turn completions when rejectAll is called", async () => {
     const client = new CodexAppServerClient("codex");
     const clientAny = client as unknown as Record<string, unknown>;

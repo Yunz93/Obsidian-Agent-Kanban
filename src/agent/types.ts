@@ -1,5 +1,15 @@
 import { AgentRun, AgentTask } from "../board/types";
-import { SandboxMode } from "../settings/settings";
+import { AgentProvider, ExecutionMode, SandboxMode } from "../settings/settings";
+
+export type { ExecutionMode };
+
+export interface AgentHandoffRef {
+  provider: AgentProvider;
+  kind: "codex_thread" | "cursor_chat" | "cursor_terminal";
+  id: string;
+  label?: string;
+  openCommand?: string;
+}
 
 export interface AgentRunHooks {
   onAgentMessage?: (delta: string) => void;
@@ -13,12 +23,15 @@ export interface AgentRunRequest {
   prompt: string;
   workspaceKey: string;
   sandbox: SandboxMode;
+  executionMode?: ExecutionMode;
+  cursorHandoffUsePlan?: boolean;
   hooks?: AgentRunHooks;
 }
 
 export interface AgentRunResult {
   run: AgentRun;
   summary: string;
+  handedOff?: AgentHandoffRef;
 }
 
 export interface AgentAdapter {

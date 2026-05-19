@@ -24,6 +24,17 @@ export interface CodexLaunchCommand {
   resolvedCodexPath: string;
 }
 
+export type CodexAppServerMode = "standalone" | "proxy";
+
+/** 解析 app-server 子命令参数：gui handoff 走 proxy 连接 Desktop */
+export function resolveCodexAppServerArgs(mode: CodexAppServerMode): string[] {
+  if (mode === "proxy") {
+    return ["app-server", "proxy"];
+  }
+
+  return ["app-server"];
+}
+
 export function defaultCodexPathForPlatform(): string {
   if (process.platform === "darwin") {
     return "/opt/homebrew/bin/codex";

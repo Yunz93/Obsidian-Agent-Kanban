@@ -117,6 +117,8 @@ function applyMeta(task: AgentTask, rawKey: string, value: string): void {
     "lastRunId",
     "codexThreadId",
     "codexTurnId",
+    "cursorChatId",
+    "agentHandoffCommand",
     "lastRunSummary",
     "lastRunLogPath",
     "lastError",
@@ -135,7 +137,20 @@ function isAgentProvider(value: string): value is AgentProvider {
 }
 
 function normalizeRunStatus(value: string): RunStatus {
-  const allowed: RunStatus[] = ["idle", "queued", "running", "succeeded", "failed", "cancelled", "unknown"];
+  const allowed: RunStatus[] = [
+    "idle",
+    "queued",
+    "running",
+    "in_session",
+    "succeeded",
+    "failed",
+    "cancelled",
+    "unknown",
+  ];
+  if (value === "handed_off") {
+    return "in_session";
+  }
+
   return allowed.includes(value as RunStatus) ? (value as RunStatus) : "idle";
 }
 

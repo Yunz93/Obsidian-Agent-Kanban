@@ -12,12 +12,14 @@ import {
   moveTaskToColumn,
   upsertTask,
 } from "../board/boardState";
-import { expandWorkspacePath } from "../board/workspacePath";
 import { parseOrCreateBoard } from "../markdown/parseBoard";
 import { serializeBoard } from "../markdown/serializeBoard";
 import { renderTaskPrompt } from "../templates/renderTemplate";
 import { getAgentProviderLabel, rememberWorkspaceHistory } from "../settings/settings";
 import { commitAllChanges, getGitDiff, hasUncommittedChanges, isGitRepository } from "../workspace/gitWorkspace";
+import { expandWorkspacePath } from "../board/workspacePath";
+import { openCodexDesktop } from "../workspace/openAgentTerminal";
+import { openCursorAgentSession, openWorkspaceInCursor } from "../workspace/openCursor";
 import { openPathsInVsCode } from "../workspace/openVsCode";
 import { TaskEditModal } from "./TaskEditModal";
 import { RunConfirmModal } from "./RunConfirmModal";
@@ -336,6 +338,12 @@ export class AgentKanbanView extends ItemView {
       case "archive":
         await this.archiveTask(task);
         return;
+      case "completeDevelopment":
+        await this.completeDevelopment(task);
+        return;
+      case "reopenAgent":
+        await this.reopenAgent(task);
+        return;
       default:
         return;
     }
@@ -435,9 +443,16 @@ export class AgentKanbanView extends ItemView {
     const agentProvider = task.agent ?? this.plugin.settings.agentProvider;
     const agentProviderLabel = getAgentProviderLabel(this.plugin.settings, agentProvider);
 
-    new RunConfirmModal(this.app, task, conflictMessage, agentProviderLabel, () => {
-      void this.runTask(task, workspaceKey);
-    }).open();
+    new RunConfirmModal(
+      this.app,
+      task,
+      conflictMessage,
+      agentProviderLabel,
+      this.plugin.settings.executionMode,
+      () => {
+        void this.runTask(task, workspaceKey);
+      },
+    ).open();
   }
 
   private async runTask(task: AgentTask, workspaceKey: string): Promise<void> {
@@ -474,6 +489,8 @@ export class AgentKanbanView extends ItemView {
             prompt,
             workspaceKey,
             sandbox: this.plugin.settings.defaultSandbox,
+            executionMode: this.plugin.settings.executionMode,
+            cursorHandoffUsePlan: this.plugin.settings.cursorHandoffUsePlan,
             hooks: {
               onLogPathReady: (logPath) => {
                 this.plugin.runSessionTracker.setLogPath(task.id, logPath);
@@ -488,20 +505,49 @@ export class AgentKanbanView extends ItemView {
           finalStatus = result.run.status;
           finalError = result.run.error;
 
-          await this.updateTask(task.id, {
+          const taskPatch: Partial<AgentTask> = {
             runStatus: result.run.status,
+            lastRunId: runId,
             lastRunSummary: result.summary,
             lastRunLogPath: result.run.logPath,
-            codexThreadId: result.run.threadId,
-            codexTurnId: result.run.turnId,
             lastError: result.run.error,
-          });
+          };
+
+          if (result.run.agentId === "codex") {
+            taskPatch.codexThreadId = result.run.threadId;
+            taskPatch.codexTurnId = result.run.turnId;
+          }
+
+          if (result.run.agentId === "cursor") {
+            taskPatch.cursorChatId = result.run.threadId;
+          }
+
+          if (result.handedOff?.openCommand) {
+            taskPatch.agentHandoffCommand = result.handedOff.openCommand;
+          }
+
+          await this.updateTask(task.id, taskPatch);
 
           if (result.run.status === "failed" && result.run.error) {
             new Notice(result.run.error);
           }
 
-          if (result.run.status === "succeeded" && this.plugin.settings.autoMoveToReview) {
+          if (result.run.status === "in_session") {
+            const column = this.state?.board.columns.find((item) => item.title === "开发中");
+            if (column && task.columnId !== column.id) {
+              await this.moveTask(task.id, "开发中");
+            }
+          }
+
+          if (result.handedOff) {
+            new Notice(`已创建 ${agentProviderLabel} session，请在原生 GUI 中继续。`);
+          }
+
+          if (
+            !result.handedOff &&
+            result.run.status === "succeeded" &&
+            this.plugin.settings.autoMoveToReview
+          ) {
             await this.moveTask(task.id, "待 review");
             await this.updateTask(task.id, {
               reviewStatus: "pending",
@@ -618,6 +664,70 @@ export class AgentKanbanView extends ItemView {
       runStatus: "succeeded",
     });
     await this.moveTask(task.id, "已完成");
+  }
+
+  private async completeDevelopment(task: AgentTask): Promise<void> {
+    const agentProvider = task.agent ?? this.plugin.settings.agentProvider;
+
+    try {
+      if (agentProvider === "codex" && task.codexThreadId) {
+        await this.plugin.codexAdapter.assertThreadIdle(task.codexThreadId);
+        if (task.lastRunLogPath) {
+          await this.plugin.codexAdapter.syncSessionDialog(task.codexThreadId, task.lastRunLogPath);
+        }
+      }
+
+      if (agentProvider === "cursor" && task.cursorChatId && task.workspace && task.lastRunLogPath) {
+        await this.plugin.cursorAdapter.syncSessionDialog(
+          task.cursorChatId,
+          expandWorkspacePath(task.workspace),
+          task.lastRunLogPath,
+        );
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      new Notice(message);
+      return;
+    }
+
+    await this.moveTask(task.id, "待 review");
+    await this.updateTask(task.id, {
+      runStatus: "succeeded",
+      reviewStatus: "pending",
+    });
+    new Notice("任务已移至「待 review」，请进行人工 review。");
+  }
+
+  private async reopenAgent(task: AgentTask): Promise<void> {
+    const agentProvider = task.agent ?? this.plugin.settings.agentProvider;
+
+    try {
+      if (agentProvider === "cursor") {
+        if (!task.workspace) {
+          new Notice("请先为任务设置工作目录。");
+          return;
+        }
+
+        const workspace = expandWorkspacePath(task.workspace);
+        if (task.cursorChatId) {
+          await openCursorAgentSession({ workspacePath: workspace, chatId: task.cursorChatId });
+          new Notice(`已在 Cursor 中恢复 session：${task.cursorChatId.slice(0, 8)}…`);
+        } else {
+          await openWorkspaceInCursor(workspace);
+          new Notice("已在 Cursor 中打开工作区。");
+        }
+        return;
+      }
+
+      await openCodexDesktop();
+      const hint = task.codexThreadId
+        ? `请在 Codex 中打开 thread：${task.codexThreadId}`
+        : "请在 Codex Desktop 中继续该任务。";
+      new Notice(hint);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      new Notice(`打开 Agent 失败：${message}`);
+    }
   }
 
   private async rejectTask(task: AgentTask, reason: string): Promise<void> {

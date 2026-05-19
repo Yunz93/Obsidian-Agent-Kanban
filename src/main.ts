@@ -34,8 +34,7 @@ import {
   selectDuplicateAgentKanbanLeafIndices,
 } from "./workspace/boardLeafFocus";
 import { boardFilePathFromViewState, restoreAgentKanbanLeaves } from "./workspace/restoreBoardLeaves";
-import { discoverCodexPath } from "./agent/codex/codexCommand";
-import { discoverCursorPath } from "./agent/cursor/cursorCommand";
+import { applyStartupAgentPathDetection } from "./agent/detectAgentCommand";
 
 const BOARD_VIEW_PROMOTION_MAX_ATTEMPTS = 20;
 const BOARD_VIEW_PROMOTION_RETRY_MS = 50;
@@ -59,8 +58,8 @@ export default class AgentKanbanPlugin extends Plugin {
     this.runSessionTracker = new RunSessionTracker();
     this.lockManager = new WorkspaceLockManager();
     this.scheduler = new RunScheduler(this.settings, this.lockManager);
-    this.codexAdapter = new CodexAdapter(this.app, this.settings.codexPath, this.runLogWriter);
-    this.cursorAdapter = new CursorAdapter(this.settings.cursorPath, this.runLogWriter);
+    this.codexAdapter = new CodexAdapter(this.app, this.settings.codexPath, this.runLogWriter, this.settings);
+    this.cursorAdapter = new CursorAdapter(this.app, this.settings.cursorPath, this.runLogWriter, this.settings);
 
     this.registerView(VIEW_TYPE_AGENT_KANBAN, (leaf: WorkspaceLeaf) => new AgentKanbanView(leaf, this));
 
@@ -138,13 +137,24 @@ export default class AgentKanbanPlugin extends Plugin {
     if (!Array.isArray(this.settings.workspaceHistory)) {
       this.settings.workspaceHistory = [];
     }
+    const mode = this.settings.executionMode as string;
+    if (mode === "handoff") {
+      this.settings.executionMode = "native_session";
+    } else if (mode !== "native_session" && mode !== "wait") {
+      this.settings.executionMode = DEFAULT_SETTINGS.executionMode;
+    }
+    if (typeof this.settings.cursorHandoffUsePlan !== "boolean") {
+      this.settings.cursorHandoffUsePlan = DEFAULT_SETTINGS.cursorHandoffUsePlan;
+    }
   }
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
     this.runLogWriter?.updateRunLogDir(this.settings.runLogDir);
     this.codexAdapter?.updateCodexPath(this.settings.codexPath);
+    this.codexAdapter?.updateSettings(this.settings);
     this.cursorAdapter?.updateCursorPath(this.settings.cursorPath);
+    this.cursorAdapter?.updateSettings(this.settings);
     this.scheduler?.updateSettings(this.settings);
   }
 
@@ -157,28 +167,13 @@ export default class AgentKanbanPlugin extends Plugin {
   }
 
   private async ensureAgentPathsConfigured(): Promise<void> {
-    let changed = false;
-    const current = this.settings.codexPath.trim();
-    if (!current || current === "codex" || !current.includes("/")) {
-      const discovered = discoverCodexPath();
-      if (discovered !== current) {
-        this.settings.codexPath = discovered;
-        changed = true;
-      }
+    const { settings, changed } = applyStartupAgentPathDetection(this.settings);
+    if (!changed) {
+      return;
     }
 
-    const currentCursor = this.settings.cursorPath.trim();
-    if (!currentCursor || currentCursor === "cursor-agent" || !currentCursor.includes("/")) {
-      const discovered = discoverCursorPath();
-      if (discovered !== currentCursor) {
-        this.settings.cursorPath = discovered;
-        changed = true;
-      }
-    }
-
-    if (changed) {
-      await this.saveSettings();
-    }
+    this.settings = settings;
+    await this.saveSettings();
   }
 
   async createBoardFile(folderPath = ""): Promise<void> {

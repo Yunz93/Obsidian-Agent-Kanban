@@ -10,7 +10,9 @@ export type TaskActionId =
   | "commit"
   | "review"
   | "toggleHistory"
-  | "archive";
+  | "archive"
+  | "completeDevelopment"
+  | "reopenAgent";
 
 export interface TaskActionDef {
   id: TaskActionId;
@@ -54,7 +56,19 @@ export function getTaskActions(columnTitle: string, task: AgentTask): TaskAction
   }
 }
 
+function isInNativeSession(task: AgentTask): boolean {
+  return task.runStatus === "in_session";
+}
+
 function getDevelopingActions(task: AgentTask): TaskActionDef[] {
+  if (isInNativeSession(task)) {
+    return [
+      { id: "completeDevelopment", label: "开发完成", primary: true },
+      { id: "reopenAgent", label: "打开 Agent" },
+      { id: "toggleDetail", label: "任务详情" },
+    ];
+  }
+
   if (ACTIVE_STATUSES.includes(task.runStatus)) {
     return [{ id: "toggleDetail", label: "任务详情", primary: true }];
   }

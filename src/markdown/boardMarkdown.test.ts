@@ -55,6 +55,33 @@ describe("board markdown round-trip", () => {
     assert.equal(restored.columnId, columnId);
   });
 
+  it("round-trips session metadata", () => {
+    let state = createDefaultBoardState("Session", "session.md");
+    const devColumn = findColumnByTitle(state, "开发中");
+    assert.ok(devColumn);
+
+    const task = createTask({
+      title: "Plan 任务",
+      description: "",
+      columnId: devColumn.id,
+      agent: "cursor",
+    });
+    task.id = "task_session_001";
+    task.runStatus = "in_session";
+    task.cursorChatId = "chat-uuid";
+    task.agentHandoffCommand = "Cursor IDE · chat chat-uuid";
+    task.codexThreadId = "thread-1";
+
+    state = upsertTask(state, task);
+    const restored = parseBoard(serializeBoard(state), "session.md").tasks[task.id];
+
+    assert.ok(restored);
+    assert.equal(restored.runStatus, "in_session");
+    assert.equal(restored.cursorChatId, "chat-uuid");
+    assert.equal(restored.agentHandoffCommand, "Cursor IDE · chat chat-uuid");
+    assert.equal(restored.codexThreadId, "thread-1");
+  });
+
   it("preserves column membership after round-trip", () => {
     let state = createDefaultBoardState("列归属", "cols.md");
     const devColumn = findColumnByTitle(state, "开发中");

@@ -1,17 +1,23 @@
 import { App, Component, Modal } from "obsidian";
 import { AgentTask } from "../board/types";
+import { expandWorkspacePath } from "../board/workspacePath";
 import { loadAgentDialogFromLog } from "../runs/loadAgentDialog";
 import { openRunLogDirectory } from "../runs/openRunLogDirectory";
 import { RunSessionTracker } from "../runs/RunSessionTracker";
+import { readCursorChatDialogLines } from "../session/cursorChatDialog";
+import { dialogLinesToMessages } from "../session/dialogIO";
 import { renderTaskPrompt } from "../templates/renderTemplate";
 import { getRunStatusLabel, getRunStatusLozengeClass } from "./formatIssueKey";
 import { mountAgentDialogView } from "./agentDialogView";
 import { mountTaskDetailSummary } from "./taskDetailSummary";
 
+const CURSOR_SESSION_POLL_MS = 2000;
+
 /** 任务详情二级界面：展示当前或最近一次 run 的 agent 对话 */
 export class TaskDetailDialogModal extends Modal {
   private dialogView?: ReturnType<typeof mountAgentDialogView>;
   private streamUnsubscribe?: () => void;
+  private cursorPollTimer?: number;
   private readonly markdownScope = new Component();
 
   constructor(
@@ -59,11 +65,16 @@ export class TaskDetailDialogModal extends Modal {
 
     void this.loadContent();
     this.bindLiveStream();
+    this.startCursorSessionPoll();
   }
 
   onClose(): void {
     this.streamUnsubscribe?.();
     this.streamUnsubscribe = undefined;
+    if (this.cursorPollTimer !== undefined) {
+      window.clearInterval(this.cursorPollTimer);
+      this.cursorPollTimer = undefined;
+    }
     this.dialogView = undefined;
     this.markdownScope.unload();
   }
@@ -71,6 +82,14 @@ export class TaskDetailDialogModal extends Modal {
   private async loadContent(): Promise<void> {
     const session = this.runSessionTracker.get(this.task.id);
     const logPath = session?.logPath ?? this.task.lastRunLogPath;
+
+    const cursorLines = await this.loadCursorSessionLines();
+    if (cursorLines.length > 0) {
+      this.dialogView?.setMessages(dialogLinesToMessages(cursorLines));
+      this.dialogView?.setError(session?.error ?? this.task.lastError);
+      this.dialogView?.scrollToBottom();
+      return;
+    }
 
     if (session?.output) {
       const userContent = await this.resolveUserPrompt(logPath);
@@ -93,6 +112,19 @@ export class TaskDetailDialogModal extends Modal {
 
     this.dialogView?.setError(loaded.error ?? this.task.lastError);
     this.dialogView?.scrollToBottom();
+  }
+
+  private async loadCursorSessionLines(): Promise<import("../session/dialogTypes").DialogLine[]> {
+    if (this.task.runStatus !== "in_session" || !this.task.cursorChatId || !this.task.workspace) {
+      return [];
+    }
+
+    const agent = this.task.agent ?? "cursor";
+    if (agent !== "cursor") {
+      return [];
+    }
+
+    return readCursorChatDialogLines(expandWorkspacePath(this.task.workspace), this.task.cursorChatId);
   }
 
   private async resolveUserPrompt(logPath: string | undefined): Promise<string | undefined> {
@@ -119,7 +151,10 @@ export class TaskDetailDialogModal extends Modal {
         return;
       }
 
-      const streaming = current.status === "running" || current.status === "queued";
+      const streaming =
+        current.status === "running" ||
+        current.status === "queued" ||
+        current.status === "in_session";
       this.dialogView.setAssistantContent(current.output || "等待 Agent 输出…", {
         plainText: streaming,
       });
@@ -129,5 +164,22 @@ export class TaskDetailDialogModal extends Modal {
 
     this.streamUnsubscribe = this.runSessionTracker.subscribe(this.task.id, sync);
     sync();
+  }
+
+  private startCursorSessionPoll(): void {
+    if (this.task.runStatus !== "in_session" || !this.task.cursorChatId || !this.task.workspace) {
+      return;
+    }
+
+    const agent = this.task.agent ?? "cursor";
+    if (agent !== "cursor") {
+      return;
+    }
+
+    const poll = () => {
+      void this.loadContent();
+    };
+
+    this.cursorPollTimer = window.setInterval(poll, CURSOR_SESSION_POLL_MS);
   }
 }

@@ -10,6 +10,8 @@ const META_KEYS: Array<keyof AgentTask> = [
   "lastRunId",
   "codexThreadId",
   "codexTurnId",
+  "cursorChatId",
+  "agentHandoffCommand",
   "lastRunSummary",
   "lastRunLogPath",
   "lastError",

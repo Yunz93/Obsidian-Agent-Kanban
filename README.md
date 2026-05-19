@@ -40,21 +40,28 @@
 
 ## 第一版功能
 
-当前第一版先支持 Codex：
+当前支持 Codex 与 Cursor 两种本地 Agent：
 
 - 创建 Agent Kanban 看板文件
-- 默认四列：`待办`、`开发中`、`待 review`、`已完成`
+- 默认列：`待办`、`开发中`、`待 review`、`已完成`、`已归档`
 - 新增、编辑和移动任务
-- 任务可配置 Codex、工作目录和任务模板
-- 通过 `codex app-server` 使用 `thread/start` 和 `turn/start` 发起任务
-- 不同 workspace 可并行运行
-- 同一 Git root 或工作目录默认互斥，可加入队列
-- Codex 成功后进入 `待 review`
+- 任务可配置 Agent 提供方、工作目录与验收项
+- **原生 Session（默认）**：每次执行创建新的 Agent 会话；在 Codex Desktop 或 Cursor IDE 中继续 Plan/审批与多轮交互；Codex 需 **idle** 后看板点击「开发完成」进入 `待 review`
+- **等待模式**：插件阻塞等待 Agent 跑完（适合无人值守批跑）
+- 不同 workspace 可并行运行；同一工作目录默认互斥，可加入队列
 - review 通过后进入 `已完成`
-- 运行日志保存在 `.agent-kanban/runs/{taskId}/{runId}/`，并在 `{taskId}/index.json` 维护 run 索引
-- 任务卡片「历史」可查看每次 run 的摘要、输入、事件与目录
+- 运行日志保存在 `.agent-kanban/runs/{taskId}/{runId}/`
 
-注意：当前版本通过 `codex app-server` 直接在后台启动子进程编排，无需先打开 Codex Desktop。macOS GUI 环境可能拿不到 shell PATH，插件会额外尝试 `/opt/homebrew/bin` 和 `/usr/local/bin`；如果仍找不到 `codex`，请在设置中填写完整路径。
+### Agent 原生 Session 说明
+
+| 提供方 | 运行环境 | 前置条件 |
+|--------|----------|----------|
+| Codex | Codex Desktop（`codex app-server proxy` + 持久 thread） | 需先打开 Codex Desktop；`thread/read` 校验 idle |
+| Cursor | Cursor IDE（`create-chat` + 打开工作区） | 需已安装 `cursor-agent` CLI 与 Cursor IDE |
+
+运行目录含 `session.json`、`dialog.jsonl`（全量对话溯源）、`events.jsonl`、`result.json`。
+
+macOS GUI 下 Obsidian 可能拿不到完整 shell PATH，插件会额外尝试 `/opt/homebrew/bin` 与 `/usr/local/bin`；若仍找不到命令，请在设置中填写完整路径。
 
 ## 本地开发
 

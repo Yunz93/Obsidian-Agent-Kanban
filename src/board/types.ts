@@ -4,7 +4,15 @@ export const DEFAULT_COLUMNS = ["待办", "开发中", "待 review", "已完成"
 
 export type DefaultColumnTitle = (typeof DEFAULT_COLUMNS)[number];
 
-export type RunStatus = "idle" | "queued" | "running" | "succeeded" | "failed" | "cancelled" | "unknown";
+export type RunStatus =
+  | "idle"
+  | "queued"
+  | "running"
+  | "in_session"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "unknown";
 
 export type ReviewStatus = "pending" | "approved" | "rejected";
 
@@ -36,6 +44,9 @@ export interface AgentTask {
   lastRunId?: string;
   codexThreadId?: string;
   codexTurnId?: string;
+  cursorChatId?: string;
+  /** 用于重新打开 Agent 会话的命令或说明 */
+  agentHandoffCommand?: string;
   lastRunSummary?: string;
   lastRunLogPath?: string;
   lastError?: string;

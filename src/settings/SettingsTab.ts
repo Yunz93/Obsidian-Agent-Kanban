@@ -1,6 +1,7 @@
-import { App, PluginSettingTab, Setting } from "obsidian";
+import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import AgentKanbanPlugin from "../main";
-import { AgentProvider, getAgentProviderLabel } from "./settings";
+import { detectCodexCommandPath, detectCursorCommandPath } from "../agent/detectAgentCommand";
+import { AgentProvider } from "./settings";
 
 const AGENT_PROVIDER_OPTIONS: Array<{ value: AgentProvider; label: string }> = [
   { value: "codex", label: "Codex" },
@@ -17,7 +18,6 @@ export class AgentKanbanSettingTab extends PluginSettingTab {
 
   display(): void {
     const { containerEl } = this;
-    const provider = this.plugin.settings.agentProvider;
 
     containerEl.empty();
     containerEl.createEl("h2", { text: "Agent Kanban 设置" });
@@ -30,45 +30,64 @@ export class AgentKanbanSettingTab extends PluginSettingTab {
           dropdown.addOption(option.value, option.label);
         }
 
-        dropdown.setValue(provider).onChange(async (value) => {
+        dropdown.setValue(this.plugin.settings.agentProvider).onChange(async (value) => {
           this.plugin.settings.agentProvider = value as AgentProvider;
           await this.plugin.saveSettings();
           this.display();
         });
       });
 
-    if (provider === "codex") {
-      new Setting(containerEl)
-        .setName("Codex 命令路径")
-        .setDesc("默认使用 PATH 中的 codex。插件会以 codex app-server 模式启动子进程执行任务。")
-        .addText((text) =>
-          text
-            .setPlaceholder("codex")
-            .setValue(this.plugin.settings.codexPath)
-            .onChange(async (value) => {
-              this.plugin.settings.codexPath = value.trim() || "codex";
-              await this.plugin.saveSettings();
-            }),
-        );
-    } else {
-      new Setting(containerEl)
-        .setName("Cursor 命令路径")
-        .setDesc("默认使用 PATH 中的 cursor-agent。插件会以 Cursor CLI 非交互模式启动子进程执行任务。")
-        .addText((text) =>
-          text
-            .setPlaceholder("cursor-agent")
-            .setValue(this.plugin.settings.cursorPath)
-            .onChange(async (value) => {
-              this.plugin.settings.cursorPath = value.trim() || "cursor-agent";
-              await this.plugin.saveSettings();
-            }),
-        );
-    }
+    containerEl.createEl("h3", { text: "Codex" });
+    this.addAgentPathSetting(containerEl, {
+      name: "命令路径",
+      desc: "原生 Session 需 Codex Desktop 已启动，通过 codex app-server proxy 创建持久 thread。",
+      placeholder: "codex",
+      getPath: () => this.plugin.settings.codexPath,
+      setPath: async (path) => {
+        this.plugin.settings.codexPath = path;
+        await this.plugin.saveSettings();
+      },
+      detect: () => detectCodexCommandPath(this.plugin.settings.codexPath),
+    });
+
+    containerEl.createEl("h3", { text: "Cursor" });
+    this.addAgentPathSetting(containerEl, {
+      name: "命令路径",
+      desc: "原生 Session 使用 create-chat 创建会话并在 Cursor IDE 中继续；等待模式使用 -p 非交互执行。",
+      placeholder: "cursor-agent",
+      getPath: () => this.plugin.settings.cursorPath,
+      setPath: async (path) => {
+        this.plugin.settings.cursorPath = path;
+        await this.plugin.saveSettings();
+      },
+      detect: () => detectCursorCommandPath(this.plugin.settings.cursorPath),
+    });
 
     new Setting(containerEl)
-      .setName("启动方式")
-      .setDesc("当前提供方的后台启动方式（只读）。")
-      .addText((text) => text.setValue(getAgentProviderLabel(this.plugin.settings)).setDisabled(true));
+      .setName("使用 Plan 模式")
+      .setDesc("保留项：后续若 Cursor IDE 支持按 chat 打开 Plan 会话时可启用。")
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.cursorHandoffUsePlan).onChange(async (value) => {
+          this.plugin.settings.cursorHandoffUsePlan = value;
+          await this.plugin.saveSettings();
+        }),
+      );
+
+    containerEl.createEl("h3", { text: "运行" });
+
+    new Setting(containerEl)
+      .setName("执行模式")
+      .setDesc("原生 Session：提交至 Codex Desktop / Cursor IDE 后继续；等待：插件阻塞直到 Agent 跑完。")
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption("native_session", "原生 Session（推荐）")
+          .addOption("wait", "等待完成")
+          .setValue(this.plugin.settings.executionMode)
+          .onChange(async (value) => {
+            this.plugin.settings.executionMode = value as typeof this.plugin.settings.executionMode;
+            await this.plugin.saveSettings();
+          }),
+      );
 
     new Setting(containerEl)
       .setName("默认 sandbox")
@@ -136,5 +155,47 @@ export class AgentKanbanSettingTab extends PluginSettingTab {
           await this.plugin.saveSettings();
         }),
       );
+  }
+
+  private addAgentPathSetting(
+    containerEl: HTMLElement,
+    options: {
+      name: string;
+      desc: string;
+      placeholder: string;
+      getPath: () => string;
+      setPath: (path: string) => Promise<void>;
+      detect: () => ReturnType<typeof detectCodexCommandPath>;
+    },
+  ): void {
+    const status = options.detect();
+    const setting = new Setting(containerEl)
+      .setName(options.name)
+      .setDesc(`${options.desc} ${status.ok ? `当前可用：${status.path}` : status.message}`)
+      .addText((text) =>
+        text
+          .setPlaceholder(options.placeholder)
+          .setValue(options.getPath())
+          .onChange(async (value) => {
+            await options.setPath(value.trim() || options.placeholder);
+          }),
+      )
+      .addButton((button) =>
+        button.setButtonText("自动检测").onClick(() => {
+          void this.applyPathDetection(options);
+        }),
+      );
+
+    setting.controlEl.addClass("agent-kanban-path-setting");
+  }
+
+  private async applyPathDetection(options: {
+    setPath: (path: string) => Promise<void>;
+    detect: () => ReturnType<typeof detectCodexCommandPath>;
+  }): Promise<void> {
+    const result = options.detect();
+    await options.setPath(result.path);
+    new Notice(result.message);
+    this.display();
   }
 }

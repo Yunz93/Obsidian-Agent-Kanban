@@ -1,9 +1,15 @@
 import { ChildProcessWithoutNullStreams, spawn } from "child_process";
 import { createInterface } from "readline";
-import { buildCodexSpawnEnv, resolveCodexLaunchCommand } from "./codexCommand";
+import {
+  buildCodexSpawnEnv,
+  CodexAppServerMode,
+  resolveCodexAppServerArgs,
+  resolveCodexLaunchCommand,
+} from "./codexCommand";
 import { formatJsonRpcError } from "./jsonRpcError";
 
 const DEFAULT_TURN_TIMEOUT_MS = 60 * 60 * 1000;
+const DEFAULT_TURN_START_TIMEOUT_MS = 2 * 60 * 1000;
 
 type JsonRpcId = number;
 
@@ -28,24 +34,32 @@ export interface CodexAppServerEvents {
   onAgentMessage?: (delta: string) => void;
 }
 
+export interface CodexAppServerConnectOptions {
+  mode?: CodexAppServerMode;
+}
+
 export class CodexAppServerClient {
   private process?: ChildProcessWithoutNullStreams;
   private nextId = 1;
   private pending = new Map<JsonRpcId, PendingRequest>();
   private turnCompletionResolvers = new Map<string, (turn: AppServerTurn) => void>();
+  private turnStartedResolvers = new Map<string, () => void>();
   private stderr = "";
   private launchDescription = "";
+  private serverMode: CodexAppServerMode = "standalone";
 
   constructor(
     private codexPath: string,
     private events: CodexAppServerEvents = {},
   ) {}
 
-  async connect(): Promise<void> {
+  async connect(options: CodexAppServerConnectOptions = {}): Promise<void> {
+    this.serverMode = options.mode ?? "standalone";
     const launch = resolveCodexLaunchCommand(this.codexPath);
-    this.launchDescription = [launch.executable, ...launch.argsPrefix, "app-server"].join(" ");
+    const appServerArgs = resolveCodexAppServerArgs(this.serverMode);
+    this.launchDescription = [launch.executable, ...launch.argsPrefix, ...appServerArgs].join(" ");
 
-    this.process = spawn(launch.executable, [...launch.argsPrefix, "app-server"], {
+    this.process = spawn(launch.executable, [...launch.argsPrefix, ...appServerArgs], {
       stdio: ["pipe", "pipe", "pipe"],
       env: buildCodexSpawnEnv(launch.resolvedCodexPath),
     });
@@ -61,9 +75,13 @@ export class CodexAppServerClient {
 
     this.process.on("close", (code) => {
       if (this.pending.size > 0) {
+        const proxyHint =
+          this.serverMode === "proxy"
+            ? " 请先打开 Codex Desktop，并确认其 app-server 可用。"
+            : "";
         this.rejectAll(
           new Error(
-            `Codex app-server 已关闭 [${this.launchDescription}] 退出码=${code ?? "unknown"} stderr=${this.stderr.trim()}`,
+            `Codex app-server 已关闭 [${this.launchDescription}] 退出码=${code ?? "unknown"} stderr=${this.stderr.trim()}${proxyHint}`,
           ),
         );
       }
@@ -90,21 +108,45 @@ export class CodexAppServerClient {
     this.notify("initialized");
   }
 
-  async startThread(input: { cwd: string; sandbox: "read-only" | "workspace-write" }): Promise<AppServerThread> {
+  async startThread(input: {
+    cwd: string;
+    sandbox: "read-only" | "workspace-write";
+    ephemeral?: boolean;
+  }): Promise<AppServerThread> {
     const response = (await this.request("thread/start", {
       cwd: input.cwd,
       approvalPolicy: "on-request",
       sandbox: input.sandbox,
-      ephemeral: true,
+      ephemeral: input.ephemeral ?? true,
       sessionStartSource: "startup",
       threadSource: "user",
     })) as { thread?: AppServerThread };
 
     if (!response.thread?.id) {
-      throw new Error("Codex GUI 未返回 thread id。");
+      throw new Error("Codex 未返回 thread id。");
     }
 
     return response.thread;
+  }
+
+  async setThreadName(threadId: string, name: string): Promise<void> {
+    await this.request("thread/name/set", {
+      threadId,
+      name,
+    });
+  }
+
+  async readThread(threadId: string, includeTurns = false): Promise<{ thread: AppServerThread & { status?: { type?: string }; turns?: unknown[] } }> {
+    const response = (await this.request("thread/read", {
+      threadId,
+      includeTurns,
+    })) as { thread?: AppServerThread & { status?: { type?: string }; turns?: unknown[] } };
+
+    if (!response.thread?.id) {
+      throw new Error("Codex thread/read 未返回 thread。");
+    }
+
+    return { thread: response.thread };
   }
 
   async startTurn(input: {
@@ -112,7 +154,9 @@ export class CodexAppServerClient {
     prompt: string;
     cwd: string;
     sandbox: "read-only" | "workspace-write";
+    waitFor?: "started" | "completed";
   }): Promise<AppServerTurn> {
+    const waitFor = input.waitFor ?? "completed";
     const response = (await this.request("turn/start", {
       threadId: input.threadId,
       cwd: input.cwd,
@@ -135,7 +179,14 @@ export class CodexAppServerClient {
     })) as { turn?: AppServerTurn };
 
     if (!response.turn?.id) {
-      throw new Error("Codex GUI 未返回 turn id。");
+      throw new Error("Codex 未返回 turn id。");
+    }
+
+    if (waitFor === "started") {
+      if (response.turn.status === "inProgress") {
+        await this.waitForTurnStarted(response.turn.id);
+      }
+      return response.turn;
     }
 
     if (response.turn.status !== "inProgress") {
@@ -150,6 +201,11 @@ export class CodexAppServerClient {
       resolver({ id: turnId, status: "failed", error: { message: "Codex app-server 连接已关闭。" } });
     }
     this.turnCompletionResolvers.clear();
+
+    for (const [turnId, reject] of this.turnStartedResolvers) {
+      reject();
+      this.turnStartedResolvers.delete(turnId);
+    }
 
     this.process?.stdin.end();
     this.process?.kill();
@@ -226,6 +282,19 @@ export class CodexAppServerClient {
       return;
     }
 
+    if (message.method === "turn/started") {
+      const params = message.params as { turn?: { id?: string } } | undefined;
+      const turnId = params?.turn?.id;
+      if (turnId) {
+        const resolver = this.turnStartedResolvers.get(turnId);
+        if (resolver) {
+          this.turnStartedResolvers.delete(turnId);
+          resolver();
+        }
+      }
+      return;
+    }
+
     if (message.method === "turn/completed") {
       const params = message.params as { turn?: AppServerTurn } | undefined;
       const turn = params?.turn;
@@ -237,6 +306,20 @@ export class CodexAppServerClient {
         }
       }
     }
+  }
+
+  private waitForTurnStarted(turnId: string, timeoutMs = DEFAULT_TURN_START_TIMEOUT_MS): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.turnStartedResolvers.delete(turnId);
+        reject(new Error(`等待 Codex turn 启动超时（${timeoutMs}ms）。请检查 Codex Desktop 是否仍在运行。`));
+      }, timeoutMs);
+
+      this.turnStartedResolvers.set(turnId, () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+    });
   }
 
   private waitForTurnCompletion(turnId: string, timeoutMs = DEFAULT_TURN_TIMEOUT_MS): Promise<AppServerTurn> {
@@ -263,5 +346,10 @@ export class CodexAppServerClient {
       resolver({ id: turnId, status: "failed", error: { message: error.message } });
     }
     this.turnCompletionResolvers.clear();
+
+    for (const [turnId, reject] of this.turnStartedResolvers) {
+      reject();
+      this.turnStartedResolvers.delete(turnId);
+    }
   }
 }
