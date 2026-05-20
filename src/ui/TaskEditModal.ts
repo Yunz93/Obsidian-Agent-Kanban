@@ -1,8 +1,8 @@
 import { App, Modal, Setting } from "obsidian";
 import { createTask } from "../board/boardState";
 import { AgentTask } from "../board/types";
-import { getConfiguredAgent } from "../settings/settings";
-import type { AgentKanbanSettings } from "../settings/settings";
+import { getAgentProviderLabel } from "../settings/settings";
+import type { AgentKanbanSettings, AgentProvider } from "../settings/settings";
 import { mountWorkspaceHistoryField } from "./workspaceHistoryField";
 
 export interface TaskEditResult {
@@ -14,13 +14,13 @@ export class TaskEditModal extends Modal {
   private descriptionValue: string;
   private acceptanceCriteriaValue: string;
   private workspaceValue: string;
+  private agentValue: AgentProvider | "";
   private workspaceFieldDestroy?: () => void;
 
   constructor(
     app: App,
     private columnId: string,
     private settings: AgentKanbanSettings,
-    private agentProviderLabel: string,
     private onSubmit: (result: TaskEditResult) => void,
     private existingTask?: AgentTask,
     private workspaceHistory: string[] = [],
@@ -30,6 +30,7 @@ export class TaskEditModal extends Modal {
     this.descriptionValue = existingTask?.description ?? "";
     this.acceptanceCriteriaValue = existingTask?.acceptanceCriteria ?? "";
     this.workspaceValue = existingTask?.workspace ?? "";
+    this.agentValue = existingTask?.agent ?? "";
   }
 
   onOpen(): void {
@@ -70,8 +71,16 @@ export class TaskEditModal extends Modal {
       });
 
     new Setting(form)
-      .setName("Agent")
-      .addText((text) => text.setValue(this.agentProviderLabel).setDisabled(true));
+      .setName("Agent（可选）")
+      .setDesc("留空则使用插件设置中的默认 Agent")
+      .addDropdown((dropdown) => {
+        dropdown.addOption("", "使用插件默认");
+        dropdown.addOption("codex", getAgentProviderLabel(this.settings, "codex"));
+        dropdown.addOption("cursor", getAgentProviderLabel(this.settings, "cursor"));
+        dropdown.setValue(this.agentValue).onChange((value) => {
+          this.agentValue = value as AgentProvider | "";
+        });
+      });
 
     this.renderWorkspaceField(form);
 
@@ -101,7 +110,7 @@ export class TaskEditModal extends Modal {
   }
 
   private submit(): void {
-    const agent = getConfiguredAgent(this.settings);
+    const agent = this.agentValue || undefined;
     const acceptanceCriteria = this.acceptanceCriteriaValue.trim() || undefined;
     const workspace = this.workspaceValue.trim() || undefined;
 

@@ -481,7 +481,6 @@ export class AgentKanbanView extends ItemView {
       this.app,
       columnId,
       this.plugin.settings,
-      getAgentProviderLabel(this.plugin.settings),
       async ({ task: nextTask }) => {
         if (!this.state) {
           return;
