@@ -1,590 +1,526 @@
 # Obsidian Agent Kanban PRD
 
-版本：v0.1
-日期：2026-05-18
-状态：草案
+版本：v0.2  
+日期：2026-05-20  
+状态：草案（已对齐 agent 时代控制面定位）  
 文档语言：中文
 
 ## 1. 背景
 
-AI coding agent 正在从“单次对话工具”演进为“可并行执行任务的本地工作单元”。当用户同时启动多个 agent 处理不同任务时，常见问题会从“怎么让 agent 写代码”转为“怎么管理这些 agent 正在做什么、做到哪一步、是否需要人工 review、产物和日志在哪里”。
+AI coding agent 正在从「单次对话工具」演进为「可并行执行任务的本地工作单元」。当用户同时启动多个 agent 处理不同任务时，核心问题不再是「怎么让 agent 写代码」，而是：
 
-现有 Obsidian Kanban 插件证明了 Markdown-backed Kanban 在 Obsidian 内的可行性：看板内容可以保存在本地 Markdown 文件中，并以插件 UI 提供看板交互。OpenAI Symphony 则提供了另一个参考方向：把 issue 或任务转化为隔离的 agent 执行单元，强调工作区隔离、仓库内工作流配置、运行状态和可观察性。
+- **现在有几件事在跑？**
+- **哪件需要我介入？**
+- **产物和证据在哪、能否验收？**
+- **哪些可以归档进知识库？**
 
-本项目希望结合二者：在 Obsidian 内提供一个面向本地多 agent 工具的任务编排看板。用户用熟悉的 Kanban 方式管理任务状态，同时让任务能够连接到本地 agent 执行、运行日志、验证结果和 review 流程。
+现有 Obsidian Kanban 插件证明了 Markdown-backed Kanban 在 Obsidian 内的可行性；OpenAI Symphony 则提供了隔离执行、工作流配置与可观察性的参考。本项目结合二者：在 Obsidian 内提供 **面向本地多 agent 的人机协作控制面**，用 Kanban 呈现生命周期，用 Markdown 持久化，用适配层对接本地 agent 运行时。
 
 ## 2. 产品定位
 
-Obsidian Agent Kanban 是一个 Obsidian 插件，用于在本地 Markdown 知识库中管理 agent 任务编排。
+### 2.1 一句话
 
-它的核心定位是：
-- 用 Kanban 看板管理 agent 任务生命周期。
-- 用 Markdown 文件保存任务和看板状态，保持 Obsidian 本地优先特性。
-- 对接本地 agent 工具，让任务能够从看板触发、跟踪、暂停、恢复或进入 review。
-- 提供预置任务编排模板，降低重复创建 agent 工作流的成本。
+Obsidian Agent Kanban 是 **Obsidian 内的本地 agent 工作流控制面**：让人在约 10 秒内判断「谁在跑、谁等我、谁可归档」，并在 review 闸门处完成验收与沉淀。
+
+### 2.2 核心定位
+
+| 维度 | 定位 |
+| --- | --- |
+| 是什么 | 人机协作的可视化与闸门层，不是 agent runtime 替代品 |
+| 不是什么 | 个人 GTD、聊天窗口替代品、云端多人协作平台 |
+| 数据 | Markdown 优先，运行证据 sidecar，vault 内可 diff、可链接 |
+| 执行 | 通过 Agent Adapter 对接 Codex / Cursor 等本地工具 |
+| 编排 | 预置工作流模板 + 列级状态机，而非复杂 DAG 引擎（中期再扩展） |
+
+### 2.3 设计原则（agent 时代）
+
+1. **可观察优先于可拖动**：列位置应主要由运行态与 review 态驱动；手拖是覆盖手段，不是唯一真相来源。
+2. **Review 是一等公民**：agent 产出默认进入 `待 review`；通过/驳回/返工有记录，不静默合并。
+3. **证据链默认存在**：每次 Run 有日志目录、对话溯源、摘要与错误；卡片只展示摘要，详情进 sidecar。
+4. **原生 Session 与无人值守分离**：交互式开发走原生 GUI 会话；批跑可走等待模式，不混用同一套心智模型。
+5. **并行有边界**：多 workspace 可并行；同 workspace 互斥或排队，避免 agent 互相踩目录。
+6. **卡片可读**：agent 元数据不得压过任务标题；阻塞/需关注信息用徽章表达，不堆正文。
 
 ## 3. 目标用户
 
 ### 3.1 主要用户
 
 - 使用 Obsidian 管理项目、笔记和研发任务的个人开发者。
-- 同时使用多个本地 coding agent 的开发者。
-- 希望把 agent 任务、执行证据、review 状态沉淀到本地知识库的人。
+- 同时使用多个本地 coding agent（Codex Desktop、Cursor 等）的开发者。
+- 希望把 agent 任务、执行证据、review 结论沉淀到本地知识库的人。
 
 ### 3.2 次要用户
 
-- 小型研发团队中的技术负责人或 reviewer。
-- 希望用 Obsidian 管理自动化任务队列的 power user。
-- 希望把 agent 工作流模板化、复用化的工具构建者。
+- 小型团队中的 reviewer（通过共享 vault 或导出 Markdown 协作，非实时协同）。
+- 希望将 agent 工作流模板化、复用的 power user。
 
 ## 4. 用户问题
 
-当前用户在管理多个 agent 任务时会遇到以下问题：
-- 任务入口分散：任务可能来自聊天窗口、终端、issue、Markdown note 或临时 TODO。
-- 状态不可见：很难一眼看到哪些任务还没开始、哪些正在执行、哪些等待人工 review。
-- 运行证据分散：agent 日志、PR、测试结果、截图、命令输出散落在不同工具中。
-- 模板不可复用：常见任务流程需要反复手写提示词、上下文、验收要求。
-- 本地上下文难沉淀：agent 执行过程无法自然进入 Obsidian 的知识库体系。
+| 问题 | 控制面应如何回应 |
+| --- | --- |
+| 任务入口分散 | 看板为统一入口；任务可链到 vault 笔记、issue key |
+| 状态不可见 | 列 + 运行态徽章 + 看板级「需关注」汇总 |
+| 运行证据分散 | Run 目录、`dialog.jsonl`、Diff/Commit 从 review 列直达 |
+| 模板不可复用 | Workflow Template：提示词结构 + 验收项 + 默认 agent |
+| 本地上下文难沉淀 | 完成后 `已归档`，保留 Markdown 与运行链接 |
 
 ## 5. 产品目标
 
-### 5.1 MVP 目标
+### 5.1 MVP 目标（已部分实现，持续打磨控制面体验）
 
-- 提供一个可在 Obsidian 中打开的 agent Kanban 视图。
-- 默认支持 `待办`、`开发中`、`待 review`、`已完成` 四列。
-- 支持 Markdown-backed 的任务保存和读取。
-- 支持任务卡片展示 agent 相关字段。
-- 支持配置至少一种本地 agent 执行适配器。
-- 支持从任务卡片触发 agent 执行，并回写基础状态。
-- 支持预置任务模板。
+- Obsidian 内 agent Kanban 视图，默认五列（见 §8.2）。
+- Markdown-backed 读写，核心状态在卡片内，完整 Run 在 sidecar。
+- 任务卡片展示 agent、运行态、review 态、最近摘要。
+- 至少一种本地 agent 适配器；**当前已实现 Codex、Cursor**。
+- 从卡片触发执行并回写状态；支持 **原生 Session** 与 **等待模式**。
+- 预置任务模板；review 通过/驳回/返工；`已归档` 沉淀。
 
-### 5.2 中期目标
+### 5.2 中期目标（控制面增强）
 
-- 支持多个本地 agent 工具并存。
-- 支持任务运行记录、日志链接、产物链接和验证状态。
-- 支持任务级工作区或执行目录配置。
-- 支持 review 流程，包括人工验收结果和重新执行。
-- 支持按模板批量创建任务。
+- 看板级 **需关注（Attention）** 视图：待 review、失败、排队过久、in_session 待确认开发完成。
+- 运行态与列位置 **冲突检测**（手拖与 runtime 不一致时提示）。
+- 多适配器并存与按任务选择 agent（设置级已有 provider，任务级扩展）。
+- 验证结果摘要（测试、lint）与产物链接结构化字段。
+- 按模板批量建任务；失败重试策略可配置。
 
 ### 5.3 长期目标
 
-- 成为 Obsidian 内的本地 agent 工作台。
-- 支持跨项目 agent 任务管理。
-- 支持更完整的工作流编排，包括依赖关系、自动流转、并发限制和失败重试。
-- 在保持本地优先的前提下，预留接入外部 issue tracker 的能力。
+- Obsidian 内本地 agent 工作台：跨项目看板、依赖与并发策略、与外部 issue 单向同步。
+- 在保持本地优先前提下，可选只读同步到外部 tracker。
 
 ## 6. 非目标
 
-MVP 阶段不做以下内容：
-- 不实现完整云端多人协作系统。
-- 不依赖单一商业 agent 平台。
-- 不强制要求用户使用特定 issue tracker。
-- 不把任务数据锁定在私有二进制格式中。
-- 不在插件内直接实现大型 agent runtime；插件应负责调度、配置、状态展示和本地适配。
-- 不承诺自动合并代码或自动发布产物。
+- 完整云端实时多人协作。
+- 绑定单一商业 agent 平台。
+- 在插件内实现大型 agent runtime（只负责调度、展示、适配）。
+- 自动合并代码或自动发布（可提供 Diff/Commit 辅助，决策在人）。
+- 用看板替代 Agent 原生 GUI 内的 Plan/多轮对话（应 handoff 而非复制）。
 
 ## 7. 成功指标
 
-### 7.1 功能成功指标
+### 7.1 控制面指标（新增，优先于「会拖卡片」）
 
-- 用户可以在 5 分钟内创建第一个 agent 看板。
-- 用户可以从看板创建任务，并把任务拖动到四个默认状态。
-- 用户可以为任务选择一个本地 agent 适配器并启动执行。
-- agent 执行后，任务状态、执行时间、结果摘要能回写到卡片。
-- 用户可以从卡片打开运行日志或产物链接。
+- 用户打开看板后 **10 秒内** 能回答：几个在跑、几个待我 review、几个失败/阻塞。
+- 「需关注」任务从列表到打开日志/会话 **≤ 2 次点击**。
+- 原生 Session 任务在 Codex idle 后，用户知道要点「开发完成」才进入 `待 review`（有文案/徽章提示）。
 
-### 7.2 体验成功指标
+### 7.2 功能成功指标
 
-- 看板文件仍然是可读、可编辑的 Markdown。
-- 用户不需要离开 Obsidian 就能判断任务是否需要 review。
-- 任务卡片不会因为 agent 元数据变得难以阅读。
-- 默认模板能覆盖常见开发任务，而不是只提供空白卡片。
+- 5 分钟内创建第一个 agent 看板。
+- 从看板启动 agent，状态、时间、摘要回写卡片。
+- 从卡片打开最近一次 Run 目录或对话溯源。
+- review 通过后进入 `已完成`，归档后进入 `已归档`。
 
-### 7.3 技术成功指标
+### 7.3 体验成功指标
 
-- 插件运行时代码不直接耦合某一个 agent 工具。
-- agent 适配器可以独立扩展和替换。
-- 状态写回失败时不会破坏原始 Markdown 文件。
-- 本地命令执行有明确权限边界和用户确认机制。
+- Markdown 人类可读；agent 元数据有固定字段顺序，便于手改。
+- 默认模板覆盖常见开发任务，而非空白卡片。
+- `已归档` 列默认可折叠，不干扰日常扫视。
+
+### 7.4 技术成功指标
+
+- Agent Adapter 可替换；状态回写失败不破坏原 Markdown。
+- 本地命令执行有确认与路径校验；desktop-only 明确标注。
 
 ## 8. 核心概念
 
 ### 8.1 Board
 
-Board 是一个 Obsidian 中的 agent Kanban 看板，对应一个 Markdown 文件。Board 包含列、任务卡片和看板级配置。
+Board 对应一个 Markdown 文件，包含列、任务、看板级配置（可选）。
 
-### 8.2 Column
+### 8.2 Column（默认工作流）
 
-Column 是任务状态列。MVP 默认列为：
-- `待办`
-- `开发中`
-- `待 review`
-- `已完成`
+默认五列，与仓库术语一致：
 
-用户后续可以扩展列，但默认模板和自动流转逻辑必须优先支持这四列。
+| 列 | 语义 | 典型进入条件 |
+| --- | --- | --- |
+| `待办` | 已登记，未执行 | 新建、驳回返工 |
+| `开发中` | agent 执行或原生会话进行中 | 启动执行、重新执行 |
+| `待 review` | 产出待人工验收 | 执行成功或用户点「开发完成」 |
+| `已完成` | 验收通过，可沉淀 | review 通过 |
+| `已归档` | 历史任务，降低干扰 | 用户主动归档 |
 
-### 8.3 Task
+用户可扩展自定义列，但 **自动流转、模板、统计优先支持以上五列**。
 
-Task 是最小任务单元。一个 Task 至少包含标题、描述、状态，并可包含 agent 执行所需的上下文、命令、模板、运行记录和 review 信息。
+### 8.3 三维状态模型（重要）
+
+任务同时存在三个正交维度，避免混为一谈：
+
+```text
+列位置（column）     → 工作流阶段，面向人扫视
+运行态（runStatus） → 对接 agent runtime
+验收态（reviewStatus）→ 人工闸门
+```
+
+**列位置** 由工作流规则 + 用户操作共同决定；**运行态** 以适配器回写为准；**验收态** 仅在 `待 review` 及之后有意义。
+
+#### 8.3.1 runStatus 枚举
+
+| 值 | 含义 |
+| --- | --- |
+| `idle` | 未运行 |
+| `queued` | 同 workspace 排队 |
+| `running` | 插件侧等待/监控运行中 |
+| `in_session` | 原生 Session：任务已 handoff 至 Agent GUI，等待人在 GUI 内完成 |
+| `succeeded` / `failed` / `cancelled` / `unknown` | 终态或需恢复 |
+
+#### 8.3.2 reviewStatus 枚举
+
+| 值 | 含义 |
+| --- | --- |
+| `pending` | 待验收 |
+| `approved` | 通过 |
+| `rejected` | 驳回，应保留原因 |
 
 ### 8.4 Agent Adapter
 
-Agent Adapter 是插件与本地 agent 工具之间的适配层。它负责把任务上下文转成具体工具可执行的请求，并把执行状态、日志和结果返回给插件。
+插件与本地 agent 的边界层：`validateConfig`、`renderPrompt`、`startRun`、`getRunStatus`、`cancelRun`、`collectResult` 等。
+
+**当前实现**：Codex（GUI app-server / thread）、Cursor（CLI + IDE handoff）。
 
 ### 8.5 Workflow Template
 
-Workflow Template 是可复用的 agent 任务模板，包含任务字段、提示词结构、验收标准、推荐 agent、默认状态和执行策略。
+可复用任务模式：默认列、默认 agent、提示词骨架、验收项、推荐执行模式。
 
 ### 8.6 Run
 
-Run 是一次 agent 执行记录。一个 Task 可以有多次 Run，包括首次执行、失败重试和 review 后返工。
+一次执行记录。目录约定：`.agent-kanban/runs/{taskId}/{runId}/`，含 `session.json`、`dialog.jsonl`、`events.jsonl`、`result.json` 等（按适配器略有差异）。
+
+### 8.7 Attention（需关注）
+
+产品层抽象，不一定单独存字段，可由规则聚合：
+
+- `待 review` 且 `reviewStatus === pending`
+- `开发中` 且 `failed` / `rejected`
+- `开发中` 且 `in_session` 超过阈值未点「开发完成」（中期）
+- `queued` 超过阈值（中期）
 
 ## 9. 用户场景
 
 ### 9.1 创建 agent 任务
 
-用户在 Obsidian 中打开 agent Kanban 看板，点击新增任务，填写标题、任务描述、目标文件或项目路径，选择任务模板。任务默认进入 `待办`。
+用户新建任务，选模板，填描述与验收项，选 workspace 与 agent。任务进入 `待办`。未配置 agent 时仍可作为普通 Kanban 卡片。
 
-验收标准：
-- 任务创建后立即显示在 `待办` 列。
-- Markdown 文件中能看到对应任务内容。
-- 未选择 agent 时，任务仍可作为普通 Kanban 卡片存在。
+### 9.2 启动执行（两种模式）
 
-### 9.2 从看板启动 agent
+**原生 Session（默认）**
 
-用户在 `待办` 卡片上选择“启动 agent”。插件根据任务配置调用本地 agent 适配器，任务进入 `开发中`。
+1. 用户确认执行 → 任务进 `开发中`，`runStatus = in_session`。
+2. 插件创建/绑定 thread 或 chat，打开 Codex Desktop / Cursor IDE。
+3. 用户在原生 GUI 内 Plan、多轮修改；看板显示「开发中 · 会话中」。
+4. Codex 需 thread idle 后，用户点击 **「开发完成」** → 进入 `待 review`。
+5. 等待模式：插件阻塞至 run 结束，再按配置进入 `待 review`（适合无人值守）。
 
-验收标准：
-- 启动前显示将要使用的 agent、项目路径和执行模板。
-- 启动后任务移动到 `开发中`。
-- 卡片显示运行中状态、开始时间和 agent 名称。
-- 执行失败时状态可回写，并保留错误摘要。
+**等待模式**
 
-### 9.3 查看 agent 执行结果
+- 插件阻塞等待 agent 结束，自动更新运行态与列（可配置 `autoMoveToReview`）。
 
-agent 执行完成后，任务进入 `待 review`。用户可以查看结果摘要、日志链接、修改文件、验证命令或其他证明材料。
+### 9.3 验收与沉淀
 
-验收标准：
-- 卡片上显示最后一次执行结果。
-- 用户可以打开完整日志或结果文件。
-- 用户可以标记通过、驳回或重新执行。
-- 通过后任务可进入 `已完成`。
+用户在 `待 review` 查看 Diff、运行历史、对话溯源，执行 Commit（可选），Review 通过 → `已完成` → 归档 → `已归档`。
 
-### 9.4 使用预置模板
+### 9.4 并行与冲突
 
-用户选择“新建任务：Bug 修复”“新建任务：功能开发”“新建任务：代码 review”等模板。插件自动生成任务结构。
+多任务不同 workspace 可并行（受 `maxConcurrentRuns` 限制）。同一 workspace 默认 **排队** 或 **阻止** 第二个任务，避免并发写同一目录。
 
-验收标准：
-- 模板能预填标题提示、任务描述结构、验收标准和推荐流程。
-- 用户可以在创建前编辑模板生成的内容。
-- 模板保存在仓库或 vault 中，可被用户修改。
+### 9.5 快速扫视「谁需要我」
 
-### 9.5 管理多个 agent 任务
-
-用户同时启动多个任务。看板展示每个任务当前状态、运行 agent、运行耗时和是否需要人工处理。
-
-验收标准：
-- 多个任务的状态互不覆盖。
-- 卡片能区分运行中、等待 review、失败、已完成。
-- 用户可以快速识别阻塞任务。
+用户打开看板，顶部或筛选器展示：待 review 数量、失败数量、排队/in_session 提示，点击直达对应卡片。
 
 ## 10. 功能需求
 
 ### 10.1 看板基础能力
 
-| 编号 | 需求 | 优先级 |
-| --- | --- | --- |
-| F-001 | 创建 agent Kanban 看板文件 | P0 |
-| F-002 | 展示默认四列：`待办`、`开发中`、`待 review`、`已完成` | P0 |
-| F-003 | 新增、编辑、删除任务卡片 | P0 |
-| F-004 | 拖动任务卡片改变状态 | P0 |
-| F-005 | 将看板状态保存为 Markdown | P0 |
-| F-006 | 从 Markdown 重新解析并恢复看板 | P0 |
-| F-007 | 保留普通 Markdown 可读性 | P0 |
+| 编号 | 需求 | 优先级 | 状态 |
+| --- | --- | --- | --- |
+| F-001 | 创建 agent Kanban 看板文件 | P0 | 已实现 |
+| F-002 | 默认五列：`待办`…`已归档` | P0 | 已实现 |
+| F-003 | 新增、编辑、删除任务 | P0 | 已实现 |
+| F-004 | 拖动改变列（手调覆盖） | P0 | 已实现 |
+| F-005 | Markdown 保存与解析恢复 | P0 | 已实现 |
+| F-006 | Markdown 人类可读 | P0 | 已实现 |
+| F-008 | 看板级「需关注」汇总与筛选 | P1 | 已实现 |
+| F-009 | `已归档` 列默认可折叠 | P2 | 已实现 |
 
 ### 10.2 agent 任务字段
 
-| 编号 | 需求 | 优先级 |
-| --- | --- | --- |
-| F-101 | 任务支持标题、描述、状态 | P0 |
-| F-102 | 任务支持 agent 名称或 agent 类型 | P0 |
-| F-103 | 任务支持项目路径或工作目录 | P0 |
-| F-104 | 任务支持模板 ID | P0 |
-| F-105 | 任务支持运行状态：未开始、运行中、成功、失败、已取消 | P0 |
-| F-106 | 任务支持日志链接或日志文件路径 | P1 |
-| F-107 | 任务支持产物链接，例如 PR、diff、截图、报告 | P1 |
-| F-108 | 任务支持 review 状态：待 review、通过、驳回 | P1 |
-| F-109 | 任务支持失败原因摘要 | P1 |
+| 编号 | 需求 | 优先级 | 状态 |
+| --- | --- | --- | --- |
+| F-101 | 标题、描述、状态列 | P0 | 已实现 |
+| F-102 | agent 提供方（codex / cursor） | P0 | 已实现 |
+| F-103 | workspace / 工作目录 | P0 | 已实现 |
+| F-104 | 模板 ID | P0 | 已实现 |
+| F-105 | runStatus 全枚举含 `in_session`、`queued` | P0 | 已实现 |
+| F-106 | 日志路径、最近 Run ID | P0 | 已实现 |
+| F-107 | 产物链接（PR、diff 等） | P1 | 部分（Diff/Commit） |
+| F-108 | reviewStatus | P0 | 已实现 |
+| F-109 | 失败/驳回原因 | P0 | 已实现 |
+| F-110 | 验收项 `acceptanceCriteria` | P0 | 已实现 |
+| F-111 | 会话 handoff：`codexThreadId` / `cursorChatId` / `agentHandoffCommand` | P0 | 已实现 |
+| F-112 | 结构化验证结果摘要 | P2 | 待做 |
 
 ### 10.3 agent 适配器
 
-| 编号 | 需求 | 优先级 |
-| --- | --- | --- |
-| F-201 | 定义统一 Agent Adapter 接口 | P0 |
-| F-202 | 支持至少一种本地 agent 工具适配器 | P0 |
-| F-203 | 支持配置 agent 命令、参数、工作目录 | P0 |
-| F-204 | 启动 agent 前展示确认信息 | P0 |
-| F-205 | 支持读取执行结果并回写任务 | P0 |
-| F-206 | 支持取消运行中任务 | P1 |
-| F-207 | 支持重试失败任务 | P1 |
-| F-208 | 支持多 agent 并发限制 | P2 |
+| 编号 | 需求 | 优先级 | 状态 |
+| --- | --- | --- | --- |
+| F-201 | 统一 Agent Adapter 接口 | P0 | 已实现 |
+| F-202 | Codex 适配器（GUI app-server） | P0 | 已实现 |
+| F-203 | Cursor 适配器 | P0 | 已实现 |
+| F-204 | 启动前确认 | P0 | 已实现 |
+| F-205 | 结果回写 | P0 | 已实现 |
+| F-206 | 取消运行 | P1 | 部分 |
+| F-207 | 失败重试 | P0 | 已实现 |
+| F-208 | 最大并发 + 同 workspace 策略 | P0 | 已实现 |
+| F-209 | 执行模式：`native_session` / `wait` | P0 | 已实现 |
+| F-210 | stale run 恢复（重启 Obsidian 后） | P1 | 已实现 |
 
 ### 10.4 任务模板
 
 | 编号 | 需求 | 优先级 |
 | --- | --- | --- |
-| F-301 | 提供默认模板入口 | P0 |
-| F-302 | 支持 Bug 修复模板 | P0 |
-| F-303 | 支持功能开发模板 | P0 |
-| F-304 | 支持代码 review 模板 | P1 |
-| F-305 | 支持文档整理模板 | P1 |
-| F-306 | 模板可被用户复制和修改 | P1 |
-| F-307 | 模板支持默认列、默认 agent、提示词结构和验收标准 | P1 |
+| F-301 | 默认模板入口 | P0 |
+| F-302 | Bug 修复 | P0 |
+| F-303 | 功能开发 | P0 |
+| F-304 | 代码 review | P1 |
+| F-305 | 文档整理 | P1 |
+| F-307 | 模板含默认列、agent、提示词、验收项 | P1 |
 
 ### 10.5 review 工作流
 
-| 编号 | 需求 | 优先级 |
-| --- | --- | --- |
-| F-401 | agent 成功执行后任务进入 `待 review` | P0 |
-| F-402 | 用户可以标记 review 通过 | P0 |
-| F-403 | review 通过后任务进入 `已完成` | P0 |
-| F-404 | 用户可以驳回任务并填写原因 | P1 |
-| F-405 | 驳回后可重新进入 `待办` 或 `开发中` | P1 |
-| F-406 | 保留 review 记录 | P1 |
+| 编号 | 需求 | 优先级 | 状态 |
+| --- | --- | --- | --- |
+| F-401 | 成功后进入 `待 review`（可配置） | P0 | 已实现 |
+| F-402 | review 通过 | P0 | 已实现 |
+| F-403 | 通过后 `已完成` | P0 | 已实现 |
+| F-404 | 驳回 + 原因 | P0 | 已实现 |
+| F-405 | 驳回后返工 `待办`/`开发中` | P0 | 已实现 |
+| F-406 | review 记录保留 | P1 | 部分 |
+| F-407 | `待 review` 列：Diff、Commit、Review 入口 | P0 | 已实现 |
+| F-408 | 归档至 `已归档` | P0 | 已实现 |
 
 ### 10.6 日志与可观察性
 
-| 编号 | 需求 | 优先级 |
-| --- | --- | --- |
-| F-501 | 每次运行生成 Run 记录 | P0 |
-| F-502 | 卡片显示最近一次运行状态 | P0 |
-| F-503 | 支持打开运行日志 | P1 |
-| F-504 | 支持展示运行耗时 | P1 |
-| F-505 | 支持展示验证结果摘要 | P1 |
-| F-506 | 支持历史 Run 列表 | P2 |
+| 编号 | 需求 | 优先级 | 状态 |
+| --- | --- | --- | --- |
+| F-501 | 每次 Run 独立目录 | P0 | 已实现 |
+| F-502 | 卡片展示最近运行摘要 | P0 | 已实现 |
+| F-503 | 打开日志 / 对话溯源 | P0 | 已实现 |
+| F-504 | 运行耗时 | P1 | 部分 |
+| F-505 | 验证结果摘要 | P2 | 待做 |
+| F-506 | 历史 Run 列表 UI | P1 | 已实现 |
 
-### 10.7 设置
+### 10.7 控制面体验（新增）
 
-| 编号 | 需求 | 优先级 |
-| --- | --- | --- |
-| F-601 | 设置默认 agent 适配器 | P0 |
-| F-602 | 设置默认工作目录策略 | P0 |
-| F-603 | 设置最大并发数 | P1 |
-| F-604 | 设置日志保存目录 | P1 |
-| F-605 | 设置模板目录 | P1 |
-| F-606 | 设置是否自动流转到 `待 review` | P1 |
+| 编号 | 需求 | 优先级 | 说明 |
+| --- | --- | --- | --- |
+| F-701 | 卡片 **需关注** 徽章（待 review / 失败 / 会话中 / 排队） | P1 | 已实现 |
+| F-702 | 看板顶栏统计：各需关注类型数量 | P1 | 已实现 |
+| F-703 | 手拖列与 runStatus 冲突提示 | P2 | 待做 |
+| F-704 | `in_session` 操作引导（开发完成 / 打开 Agent） | P0 | 已实现 |
+| F-705 | 阻塞任务筛选（失败、驳回、queued 过久） | P1 | 部分（类型筛选已实现，过久阈值待做） |
 
-## 11. 数据模型草案
+### 10.8 设置
 
-### 11.1 Board
+| 编号 | 需求 | 优先级 | 状态 |
+| --- | --- | --- | --- |
+| F-601 | 默认 agent 提供方 | P0 | 已实现 |
+| F-602 | 默认工作目录策略 | P0 | 已实现 |
+| F-603 | 最大并发数 | P0 | 已实现 |
+| F-604 | 日志目录 | P0 | 已实现 |
+| F-605 | 模板目录 | P1 | 部分 |
+| F-606 | 成功后自动进 `待 review` | P0 | 已实现 |
+| F-607 | 执行模式默认项 | P0 | 已实现 |
+| F-608 | 同 workspace 策略 queue/block | P0 | 已实现 |
+| F-609 | Codex/Cursor 命令路径（含 Homebrew 回退） | P0 | 已实现 |
 
-```ts
-interface AgentKanbanBoard {
-  id: string;
-  title: string;
-  sourcePath: string;
-  columns: AgentKanbanColumn[];
-  settings: BoardSettings;
-}
-```
+## 11. 优化设计清单（v0.2 起按优先级落地）
 
-### 11.2 Column
+以下按「agent 时代控制面」整理的 **产品设计优化**，与 §10 需求编号对应。
 
-```ts
-interface AgentKanbanColumn {
-  id: string;
-  title: "待办" | "开发中" | "待 review" | "已完成" | string;
-  taskIds: string[];
-}
-```
+### P0 — 与定位强相关，尽快统一体验
 
-### 11.3 Task
+1. **统一五列叙事**：对外文档、模板、验收清单全部使用五列；PRD 与 AGENTS.md、README 一致。（本文档已同步）
+2. **in_session 心智模型**：卡片主文案区分「运行中」「会话中待确认」「等待 review」；详情区固定 handoff 说明。（部分已实现，需统一视觉层级）
+3. **Review 列工具链**：Diff → Commit → Review 保持为 `待 review` 默认路径，不在其他列分散。（已实现，保持）
+
+### P1 — 控制面差异化
+
+4. **Attention 顶栏**：`待 review` N · 失败 M · 排队 K · 会话中 J`，点击筛选列内卡片。
+5. **卡片徽章体系**：颜色/文案约定——`需验收`、`失败`、`排队`、`会话中`；正文仅保留标题 + 一行摘要 + agent 名。
+6. **打开 Agent 一键回连**：`reopenAgent` 对所有 in_session / 有 threadId 的任务可见。（已实现，可扩展到失败恢复）
+7. **Stale run 提示**：重启后 `unknown` 任务在顶栏提示「需确认状态」。（recover 已有，补 UI）
+
+### P2 — 编排与沉淀
+
+8. **归档策略**：`已完成` 超过 N 天提示归档；`已归档` 默认折叠。
+9. **验证摘要字段**：模板可选填「验证命令」，Run 结束写入 `result.json` 摘要区。
+10. **手拖冲突检测**：列与 runStatus 不一致时角标警告，不自动改 runtime。
+11. **任务级 agent 选择**：覆盖全局 `agentProvider`，便于同板多 agent。
+
+### P3 — 长期
+
+12. 任务依赖与并发策略配置化；外部 issue 只读导入。
+
+## 12. 数据模型
+
+### 12.1 Task（与实现对齐）
 
 ```ts
 interface AgentTask {
   id: string;
   title: string;
   description: string;
+  acceptanceCriteria?: string;
   columnId: string;
-  agent?: AgentRef;
-  workspace?: WorkspaceRef;
+  agent?: "codex" | "cursor";
+  workspace?: string;
   templateId?: string;
-  runStatus: "idle" | "running" | "succeeded" | "failed" | "cancelled";
+  runStatus:
+    | "idle"
+    | "queued"
+    | "running"
+    | "in_session"
+    | "succeeded"
+    | "failed"
+    | "cancelled"
+    | "unknown";
   reviewStatus?: "pending" | "approved" | "rejected";
-  runs: AgentRun[];
+  lastRunId?: string;
+  codexThreadId?: string;
+  codexTurnId?: string;
+  cursorChatId?: string;
+  agentHandoffCommand?: string;
+  lastRunSummary?: string;
+  lastRunLogPath?: string;
+  lastError?: string;
+  rejectionReason?: string;
   createdAt: string;
   updatedAt: string;
 }
 ```
 
-### 11.4 Run
+### 12.2 Run / Board / Template
 
-```ts
-interface AgentRun {
-  id: string;
-  taskId: string;
-  agentId: string;
-  startedAt: string;
-  endedAt?: string;
-  status: "running" | "succeeded" | "failed" | "cancelled";
-  summary?: string;
-  logPath?: string;
-  artifactLinks?: ArtifactLink[];
-  error?: string;
-}
-```
+与 v0.1 草案一致，Run 增加 `threadId` / `turnId`（Codex）等适配器字段；Board 无强制全局 settings 块，优先插件设置 + Markdown 卡片字段。
 
-### 11.5 Template
+## 13. Markdown 存储要求
 
-```ts
-interface WorkflowTemplate {
-  id: string;
-  name: string;
-  description: string;
-  defaultColumn: string;
-  defaultAgentId?: string;
-  promptTemplate: string;
-  acceptanceCriteria: string[];
-  requiredFields: string[];
-}
-```
-
-## 12. Markdown 存储要求
-
-MVP 阶段应优先采用人类可读的 Markdown 结构，避免只把 JSON 塞进隐藏字段。
-
-建议结构：
+- 卡片内保留：**核心工作流字段**（agent、workspace、template、run_status、review_status、最近摘要、会话 id）。
+- 完整 Run、对话：` .agent-kanban/runs/...`，卡片用 `last_run_log` 或等价字段链接。
+- 字段命名稳定、顺序建议固定，便于人工 diff。
+- 示例：
 
 ```md
-# Agent Kanban
+## 开发中
 
-## 待办
-
-- [ ] 修复导出失败问题
+- [ ] 修复导出失败
   - agent: codex
   - workspace: /path/to/project
   - template: bug-fix
-  - run_status: idle
-
-## 开发中
-
-## 待 review
-
-## 已完成
+  - run_status: in_session
+  - codex_thread_id: thread-xxx
 ```
 
-对于复杂 Run 历史，可以采用以下策略之一：
-- 在任务下方保留最近一次运行摘要。
-- 将完整运行记录写入同目录下的 sidecar 文件。
-- 使用 Obsidian link 指向日志文件或运行报告。
+## 14. 交互要求
 
-MVP 推荐：Markdown 卡片保留核心状态，完整日志写入独立文件并通过链接引用。
+### 14.1 看板视图
 
-## 13. 交互要求
+- 第一屏即看板；顶栏预留 Attention 统计（P1）。
+- 五列横向排列；`已归档` 可折叠（P2）。
+- 卡片层级：**标题 > 需关注徽章 > 一行摘要 > agent/workspace 弱信息**。
 
-### 13.1 看板视图
+### 14.2 按列的主操作（与实现一致）
 
-- 第一屏直接展示看板，不做营销式首页。
-- 四列在桌面端横向排列。
-- 窄屏时允许横向滚动或列折叠。
-- 卡片应优先展示任务标题、agent、状态、最近结果。
-- agent 运行信息不能压过任务本身。
+| 列 | 主操作 |
+| --- | --- |
+| 待办 | 执行 |
+| 开发中 | 开发完成（in_session）/ 重新执行（失败）/ 打开 Agent |
+| 待 review | Commit、Review、Diff、任务详情 |
+| 已完成 | 归档 |
+| 已归档 | 运行历史、任务详情 |
 
-### 13.2 卡片操作
+### 14.3 状态反馈
 
-每张任务卡片至少提供：
-- 编辑任务
-- 启动 agent
-- 查看日志
-- 标记 review 通过
-- 驳回
-- 移动到其他状态
+用户应能区分：未启动、排队、运行中、原生会话中、待 review、失败、驳回、已通过、已归档。
 
-运行中任务应提供：
-- 查看实时或最近日志
-- 取消运行
-- 打开工作目录或相关产物
+## 15. 权限与安全
 
-### 13.3 创建任务
+与 v0.1 相同，补充：
 
-创建任务时应支持：
-- 输入标题
-- 输入任务描述
-- 选择模板
-- 选择 agent
-- 设置工作目录
-- 设置验收标准
+- 原生 Session 仍须每次执行前确认（MVP）。
+- handoff 命令与 thread id 写入 Markdown 时，不包含密钥。
+- macOS GUI 下 PATH 受限：支持 Homebrew 路径回退 + 设置页完整路径。
 
-### 13.4 状态反馈
+## 16. 技术要求
 
-任务状态需要清晰区分：
-- 未启动
-- 正在运行
-- 运行成功，等待 review
-- 运行失败
-- review 通过
-- review 驳回
+### 16.1 架构分层
 
-## 14. 权限与安全
+`plugin` · `board` · `markdown` · `agent` · `session` · `scheduler` · `runs` · `templates` · `ui` · `settings`
 
-本插件会涉及本地命令执行或本地 agent 工具调用，必须把安全边界作为 P0 要求。
+### 16.2 Agent Adapter 最小接口
 
-要求：
-- 首次配置 agent 适配器时，明确展示将执行的命令和工作目录。
-- 每次从任务启动 agent 前，至少在 MVP 阶段要求用户确认。
-- 不自动执行来自远程或未信任 Markdown 的命令。
-- 不把 API key 或凭据写入任务 Markdown。
-- 日志中应尽量避免保存敏感环境变量。
-- 对工作目录、日志目录、模板目录做路径校验。
-- 对失败、取消、权限拒绝提供明确状态，不静默吞掉错误。
+`validateConfig` · `renderPrompt` · `startRun` · `getRunStatus` · `cancelRun` · `collectResult`
 
-## 15. 技术要求
+### 16.3 错误处理
 
-### 15.1 Obsidian 插件要求
+- 解析失败不覆盖原文件；回写失败保留内存态并提示；Obsidian 退出时避免半写入。
 
-- 插件应遵循 Obsidian 社区插件结构。
-- 发布产物需要包含 Obsidian 插件所需的 `manifest.json`、`main.js`，以及可选 `styles.css`。
-- `manifest.json` 需要声明插件 id、名称、版本、最低 Obsidian 版本、作者和是否 desktop-only。
-- 如使用 Node.js 或 Electron API 调用本地命令，插件应标记为 desktop-only。
+## 17. 阶段规划
 
-### 15.2 架构分层
-
-建议分层：
-- `plugin`：Obsidian 插件生命周期、命令注册、设置页。
-- `board`：Kanban 数据模型、列和任务操作。
-- `markdown`：Markdown 解析与序列化。
-- `agent`：Agent Adapter 接口、运行状态和结果处理。
-- `templates`：任务模板加载、渲染和校验。
-- `ui`：看板视图、卡片、弹窗、设置界面。
-- `storage`：日志、运行记录、sidecar 文件管理。
-
-### 15.3 agent 适配器接口
-
-适配器至少需要支持：
-- `validateConfig()`：校验配置。
-- `renderPrompt(task, template)`：渲染任务提示词。
-- `startRun(task, context)`：启动 agent。
-- `getRunStatus(runId)`：查询状态。
-- `cancelRun(runId)`：取消运行。
-- `collectResult(runId)`：收集结果。
-
-### 15.4 错误处理
-
-- Markdown 解析失败时，应保留原文件，不做破坏性覆盖。
-- agent 启动失败时，任务应保留在原状态或进入失败状态，并显示原因。
-- 状态回写失败时，应提示用户并保留内存中的运行结果。
-- 插件禁用或 Obsidian 关闭时，不应留下无法识别的半写入文件。
-
-## 16. 阶段规划
-
-### Phase 0：项目骨架
-
-目标：建立可运行的 Obsidian 插件工程。
-
-交付：
-- TypeScript 插件骨架
-- `manifest.json`
-- 构建脚本
-- 基础设置页
-- 空看板视图
-
-### Phase 1：Markdown-backed Kanban
-
-目标：完成基础看板能力。
-
-交付：
-- 四列默认模板
-- 任务创建、编辑、拖动
-- Markdown 解析和保存
-- 普通 Obsidian 文件打开入口
-
-### Phase 2：agent 任务字段与模板
-
-目标：把普通任务扩展为 agent task。
-
-交付：
-- agent 字段
-- workflow template 格式
-- 模板选择弹窗
-- 任务卡片 agent 状态展示
-
-### Phase 3：本地 agent 执行
-
-目标：打通至少一个本地 agent 适配器。
-
-交付：
-- Agent Adapter 接口
-- 默认本地命令适配器
-- 启动确认
-- 运行结果回写
-- 日志链接
-
-### Phase 4：review 与可观察性
-
-目标：形成完整的“待办 -> 开发中 -> 待 review -> 已完成”闭环。
-
-交付：
-- review 操作
-- 驳回与重新执行
-- Run 历史
-- 运行耗时、结果摘要、失败原因
-
-### Phase 5：多 agent 与编排增强
-
-目标：支持更复杂的 agent 队列和编排。
-
-交付：
-- 多适配器管理
-- 并发限制
-- 任务依赖
-- 失败重试策略
-- 外部 issue tracker 预留接口
-
-## 17. MVP 验收清单
-
-- [ ] 插件可以在 Obsidian 中加载。
-- [ ] 用户可以创建一个 agent Kanban 文件。
-- [ ] 默认显示 `待办`、`开发中`、`待 review`、`已完成` 四列。
-- [ ] 用户可以新增任务卡片。
-- [ ] 用户可以编辑任务标题和描述。
-- [ ] 用户可以拖动任务改变列。
-- [ ] 看板内容保存到 Markdown。
-- [ ] 重新打开文件后看板状态可恢复。
-- [ ] 任务可以选择模板。
-- [ ] 任务可以选择 agent。
-- [ ] 用户可以从任务启动本地 agent。
-- [ ] 启动前有确认。
-- [ ] 运行状态能显示在卡片上。
-- [ ] agent 成功后任务进入 `待 review`。
-- [ ] 用户可以标记 review 通过并移动到 `已完成`。
-- [ ] agent 失败时展示失败摘要。
-- [ ] 日志或结果可从任务卡片打开。
-
-## 18. 风险与应对
-
-| 风险 | 影响 | 应对 |
+| 阶段 | 目标 | 交付 |
 | --- | --- | --- |
-| Markdown 格式过于复杂 | 用户难以手动编辑，解析容易出错 | MVP 只保存核心状态，复杂运行记录放 sidecar 文件 |
-| 本地命令执行有安全风险 | 可能误执行危险命令 | 启动确认、路径校验、适配器白名单、敏感信息不落盘 |
-| 不同 agent 工具行为差异大 | 适配成本上升 | 先定义最小 Agent Adapter 接口，按能力渐进扩展 |
-| Obsidian 移动端不支持本地命令 | 功能不可用 | 标记 desktop-only 或在移动端禁用 agent 执行能力 |
-| 看板 UI 过载 | 卡片信息太多影响任务管理 | 卡片只展示摘要，详情放弹窗或详情面板 |
-| 自动状态流转误判 | 任务进入错误阶段 | MVP 保留人工确认，自动流转可配置 |
+| Phase 0–1 | 骨架 + Markdown Kanban | 五列、读写、拖动 |
+| Phase 2 | agent 字段与模板 | 验收项、模板弹窗 |
+| Phase 3 | 本地执行 | Codex + Cursor、双执行模式、调度与锁 |
+| Phase 4 | review 闭环 | Diff/Commit/Review、归档、Run 历史 |
+| **Phase 4.5** | **控制面体验** | Attention 顶栏、徽章、筛选、冲突提示 |
+| Phase 5 | 编排增强 | 任务级 agent、依赖、issue 导入 |
 
-## 19. 开放问题
+## 18. MVP 验收清单
 
-- MVP 默认适配哪个本地 agent 工具？
-- 是否需要直接支持 Codex CLI、Claude Code、Gemini CLI 等多个适配器？
-- 运行日志应保存到 vault 内，还是保存到插件数据目录？
-- 任务 Run 历史是否写入 Markdown 主文件，还是 sidecar 文件？
-- 是否需要支持从现有 Obsidian Kanban 文件迁移？
-- 是否需要兼容上游 Obsidian Kanban 的 Markdown 格式？
-- 是否需要在首版提供外部 issue tracker 导入？
+- [ ] 五列默认模板，含 `已归档`
+- [ ] Codex 或 Cursor 可执行并回写 `in_session` / 终态
+- [ ] 原生 Session：开发完成 → `待 review`
+- [ ] 等待模式：跑完自动进 `待 review`（可配置）
+- [ ] review 通过 → `已完成` → 归档 → `已归档`
+- [ ] Run 目录可打开，含对话溯源
+- [ ] 同 workspace 排队/阻止生效
+- [x] **P1** Attention 顶栏与需关注徽章
+- [x] **P2** `已归档` 列默认折叠
 
-## 20. 参考资料
+## 19. 风险与应对
 
-- [obsidian-community/obsidian-kanban](https://github.com/obsidian-community/obsidian-kanban)：Markdown-backed Kanban 插件参考。
-- [openai/symphony](https://github.com/openai/symphony)：agent 任务编排和可观察性参考。
-- [OpenAI Symphony SPEC](https://github.com/openai/symphony/blob/main/SPEC.md)：长运行编排服务、隔离工作区、工作流配置和运行模型参考。
-- [Obsidian Manifest 文档](https://docs.obsidian.md/Reference/Manifest)：Obsidian 插件元数据要求参考。
-- [obsidianmd/obsidian-sample-plugin](https://github.com/obsidianmd/obsidian-sample-plugin)：Obsidian 插件工程结构和发布产物参考。
+| 风险 | 应对 |
+| --- | --- |
+| 用户把看板当 GTD，不连 agent | 强化控制面指标与 Attention，模板默认带 agent 字段 |
+| in_session 用户不知要点「开发完成」 | 徽章 + 详情固定文案 + Codex idle 检测提示 |
+| 手拖造成状态假象 | P2 冲突角标；文档说明列以工作流为准 |
+| 卡片信息过载 | 摘要 + 徽章；详情/历史进弹窗 |
+| 多 agent 行为差异 | 适配器能力矩阵文档化，UI 按能力显示按钮 |
+
+## 20. 开放问题
+
+- 验证命令是否作为模板一等字段，还是仅文档约定？
+- `已完成` 自动归档的天数默认值？
+- 是否提供从 obsidian-kanban 格式的只读导入？
+- 团队场景是否需要在 vault 外用 Git 同步看板文件即可，还是要专用导出？
+
+## 21. 参考资料
+
+- [obsidian-community/obsidian-kanban](https://github.com/obsidian-community/obsidian-kanban)
+- [openai/symphony](https://github.com/openai/symphony)
+- [OpenAI Symphony SPEC](https://github.com/openai/symphony/blob/main/SPEC.md)
+- [Obsidian Manifest 文档](https://docs.obsidian.md/Reference/Manifest)
+- [obsidianmd/obsidian-sample-plugin](https://github.com/obsidianmd/obsidian-sample-plugin)
+
+## 附录 A：v0.1 → v0.2 变更摘要
+
+| 项 | v0.1 | v0.2 |
+| --- | --- | --- |
+| 定位 | Kanban 管理 agent 任务 | **人机协作控制面** |
+| 默认列 | 四列 | **五列（含已归档）** |
+| 状态模型 | 列为主 | **列 + runStatus + reviewStatus** |
+| 执行模式 | 未区分 | **native_session / wait** |
+| 适配器 | 至少一种 | **Codex + Cursor（已实现）** |
+| 成功指标 | 会用看板 | **10 秒回答「谁需要我」** |
+| 新增需求 | — | **§10.7 控制面体验、§11 优化清单** |

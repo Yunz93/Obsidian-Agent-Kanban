@@ -1,5 +1,13 @@
 import { ItemView, Menu, Modal, Notice, TFile, ViewStateResult, WorkspaceLeaf } from "obsidian";
 import AgentKanbanPlugin from "../main";
+import {
+  AttentionKind,
+  getAttentionBadgeLabel,
+  getTaskAttentionKinds,
+  getTaskCardSummaryLine,
+  summarizeAttention,
+  taskMatchesAttentionFilter,
+} from "../board/attention";
 import { recoverStaleRunStatuses } from "../board/recoverStaleRuns";
 import { columnTitleForRunStatus } from "../board/runWorkflow";
 import { getTaskActions, TaskActionId } from "../board/taskActions";
@@ -35,6 +43,10 @@ export class AgentKanbanView extends ItemView {
   private file?: TFile;
   private state?: BoardState;
   private lastFileHash?: string;
+  /** 顶栏需关注筛选；再次点击同一 chip 则清除 */
+  private activeAttentionFilter: AttentionKind | null = null;
+  /** 已归档列默认折叠 */
+  private archivedCollapsed = true;
   constructor(
     leaf: WorkspaceLeaf,
     private plugin: AgentKanbanPlugin,
@@ -183,35 +195,108 @@ export class AgentKanbanView extends ItemView {
       return;
     }
 
+    const attentionChips = summarizeAttention(this.state);
+    if (attentionChips.length > 0) {
+      this.renderAttentionBar(root, attentionChips);
+    } else {
+      this.activeAttentionFilter = null;
+    }
+
     const boardScroll = root.createDiv({ cls: "agent-kanban-board-scroll" });
     const board = boardScroll.createDiv({ cls: "agent-kanban-board" });
     for (const column of this.state.board.columns) {
-      const columnEl = board.createDiv({
-        cls:
-          column.title === "已归档"
-            ? "agent-kanban-column agent-kanban-column--archived"
-            : "agent-kanban-column",
+      const isArchived = column.title === "已归档";
+      const columnClasses = ["agent-kanban-column"];
+      if (isArchived) {
+        columnClasses.push("agent-kanban-column--archived");
+        if (this.archivedCollapsed) {
+          columnClasses.push("agent-kanban-column--archived-collapsed");
+        }
+      }
+
+      const columnEl = board.createDiv({ cls: columnClasses.join(" ") });
+      const header = columnEl.createDiv({
+        cls: isArchived ? "agent-kanban-column-header agent-kanban-column-header--toggle" : "agent-kanban-column-header",
       });
-      const header = columnEl.createDiv({ cls: "agent-kanban-column-header" });
+
+      if (isArchived) {
+        header.createSpan({
+          cls: "agent-kanban-column-chevron",
+          text: this.archivedCollapsed ? "▸" : "▾",
+        });
+        header.onClickEvent(() => {
+          this.archivedCollapsed = !this.archivedCollapsed;
+          this.render();
+        });
+      }
+
       header.createDiv({ cls: "agent-kanban-column-title", text: column.title });
       header.createSpan({
         cls: "agent-kanban-column-count",
         text: String(column.taskIds.length),
       });
 
+      if (isArchived && this.archivedCollapsed) {
+        continue;
+      }
+
       const body = columnEl.createDiv({ cls: "agent-kanban-column-body" });
       this.bindColumnDropTarget(body, column.title);
 
-      if (column.taskIds.length === 0) {
-        body.createDiv({ cls: "agent-kanban-empty", text: "暂无任务" });
-      }
-
+      let visibleCount = 0;
       for (const taskId of column.taskIds) {
         const task = this.state.tasks[taskId];
-        if (task) {
-          this.renderTaskCard(body, task, column.title);
+        if (!task) {
+          continue;
         }
+
+        if (!taskMatchesAttentionFilter(task, column.title, this.activeAttentionFilter)) {
+          continue;
+        }
+
+        visibleCount += 1;
+        this.renderTaskCard(body, task, column.title);
       }
+
+      if (column.taskIds.length === 0) {
+        body.createDiv({ cls: "agent-kanban-empty", text: "暂无任务" });
+      } else if (visibleCount === 0) {
+        body.createDiv({ cls: "agent-kanban-empty", text: "无匹配任务" });
+      }
+    }
+  }
+
+  private renderAttentionBar(
+    parent: HTMLElement,
+    chips: ReturnType<typeof summarizeAttention>,
+  ): void {
+    const bar = parent.createDiv({ cls: "agent-kanban-attention-bar" });
+    bar.createSpan({ cls: "agent-kanban-attention-label", text: "需关注" });
+
+    const chipsEl = bar.createDiv({ cls: "agent-kanban-attention-chips" });
+    for (const chip of chips) {
+      const button = chipsEl.createEl("button", {
+        cls: `agent-kanban-attention-chip agent-kanban-attention-chip--${chip.kind}`,
+        text: `${chip.label} ${chip.count}`,
+      });
+
+      if (this.activeAttentionFilter === chip.kind) {
+        button.addClass("agent-kanban-attention-chip--active");
+      }
+
+      button.onClickEvent(() => {
+        this.activeAttentionFilter = this.activeAttentionFilter === chip.kind ? null : chip.kind;
+        this.render();
+      });
+    }
+
+    if (this.activeAttentionFilter) {
+      bar
+        .createEl("button", { cls: "agent-kanban-attention-clear", text: "清除筛选" })
+        .onClickEvent(() => {
+          this.activeAttentionFilter = null;
+          this.render();
+        });
     }
   }
 
@@ -266,18 +351,24 @@ export class AgentKanbanView extends ItemView {
     const top = card.createDiv({ cls: "agent-kanban-card-top" });
     top.createSpan({ cls: "agent-kanban-card-title", text: task.title });
 
-    const lozengeClass =
-      columnTitle === "待 review" && task.reviewStatus === "pending"
-        ? "agent-kanban-lozenge--review"
-        : getRunStatusLozengeClass(task.runStatus);
-    const lozengeLabel =
-      columnTitle === "待 review" && task.reviewStatus === "pending"
-        ? "待 review"
-        : getRunStatusLabel(task.runStatus);
-    top.createSpan({ cls: `agent-kanban-lozenge ${lozengeClass}`, text: lozengeLabel });
+    const attentionKinds = getTaskAttentionKinds(task, columnTitle);
+    if (attentionKinds.length > 0) {
+      const badges = top.createDiv({ cls: "agent-kanban-card-badges" });
+      for (const kind of attentionKinds) {
+        badges.createSpan({
+          cls: `agent-kanban-attention-badge agent-kanban-attention-badge--${kind}`,
+          text: getAttentionBadgeLabel(kind),
+        });
+      }
+    } else {
+      const lozengeClass = getRunStatusLozengeClass(task.runStatus);
+      const lozengeLabel = getRunStatusLabel(task.runStatus);
+      top.createSpan({ cls: `agent-kanban-lozenge ${lozengeClass}`, text: lozengeLabel });
+    }
 
-    if (task.description) {
-      card.createDiv({ cls: "agent-kanban-card-description", text: task.description });
+    const summaryLine = getTaskCardSummaryLine(task);
+    if (summaryLine) {
+      card.createDiv({ cls: "agent-kanban-card-summary", text: summaryLine });
     }
 
     const metaParts: string[] = [];

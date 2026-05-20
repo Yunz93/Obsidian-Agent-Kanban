@@ -64,6 +64,87 @@
   padding: 4px 10px;
 }
 
+/* 需关注顶栏 */
+.agent-kanban-attention-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ak-border);
+  background: color-mix(in srgb, var(--ak-card-surface) 92%, var(--background-modifier-error) 8%);
+}
+
+.agent-kanban-attention-label {
+  flex-shrink: 0;
+  font-size: var(--ak-font-meta);
+  font-weight: 600;
+  color: var(--ak-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.agent-kanban-attention-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-kanban-attention-chip {
+  border: 1px solid var(--ak-border);
+  border-radius: 999px;
+  background: var(--ak-card-surface);
+  font-size: var(--ak-font-meta);
+  font-weight: 500;
+  line-height: 1.2;
+  min-height: 26px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+
+.agent-kanban-attention-chip:hover {
+  border-color: var(--ak-key);
+}
+
+.agent-kanban-attention-chip--active {
+  border-color: var(--ak-key);
+  background: rgba(var(--color-blue-rgb), 0.12);
+  color: var(--ak-key);
+  font-weight: 600;
+}
+
+.agent-kanban-attention-chip--review.agent-kanban-attention-chip--active {
+  border-color: var(--color-orange);
+  background: rgba(var(--color-orange-rgb), 0.12);
+  color: var(--color-orange);
+}
+
+.agent-kanban-attention-chip--failed.agent-kanban-attention-chip--active,
+.agent-kanban-attention-chip--unknown.agent-kanban-attention-chip--active {
+  border-color: var(--color-red);
+  background: rgba(var(--color-red-rgb), 0.1);
+  color: var(--color-red);
+}
+
+.agent-kanban-attention-clear {
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: var(--ak-muted);
+  font-size: var(--ak-font-meta);
+  padding: 4px 6px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.agent-kanban-attention-clear:hover {
+  color: var(--text-normal);
+}
+
 /* 看板画布：默认 2 行 × 2 列 */
 .agent-kanban-board-scroll {
   flex: 1;
@@ -99,6 +180,29 @@
 .agent-kanban-column--archived {
   border: 1px dashed var(--background-modifier-border);
   background: color-mix(in srgb, var(--ak-column-surface) 88%, var(--background-primary));
+}
+
+.agent-kanban-column--archived-collapsed {
+  min-height: 0;
+  align-self: start;
+}
+
+.agent-kanban-column-header--toggle {
+  cursor: pointer;
+  user-select: none;
+}
+
+.agent-kanban-column-header--toggle:hover {
+  background: var(--background-modifier-hover);
+  border-radius: var(--ak-radius-m);
+}
+
+.agent-kanban-column-chevron {
+  flex-shrink: 0;
+  width: 14px;
+  color: var(--ak-muted);
+  font-size: 11px;
+  line-height: 1;
 }
 
 .agent-kanban-column-header {
@@ -192,6 +296,52 @@
 
 .agent-kanban-card-top .agent-kanban-lozenge {
   flex-shrink: 0;
+}
+
+.agent-kanban-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+  max-width: 55%;
+}
+
+.agent-kanban-attention-badge {
+  display: inline-block;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+
+.agent-kanban-attention-badge--review {
+  background: rgba(var(--color-orange-rgb), 0.15);
+  color: var(--color-orange);
+}
+
+.agent-kanban-attention-badge--failed,
+.agent-kanban-attention-badge--unknown {
+  background: rgba(var(--color-red-rgb), 0.12);
+  color: var(--color-red);
+}
+
+.agent-kanban-attention-badge--queued,
+.agent-kanban-attention-badge--session {
+  background: rgba(var(--color-blue-rgb), 0.12);
+  color: var(--color-blue);
+}
+
+.agent-kanban-card-summary {
+  margin-top: 4px;
+  color: var(--ak-muted);
+  font-size: var(--ak-font-meta);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-kanban-card-description {
